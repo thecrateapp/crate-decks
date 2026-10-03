@@ -19,6 +19,12 @@ QIcon toQIcon(const QColor& color) {
 }
 
 HotcueIndexListItem* toHotcueIndexListItem(QStandardItem* pFrom) {
+    // QStandardItem::item() returns nullptr for empty cells and
+    // QStandardItem::type() is a virtual function, i.e. it dereferences the
+    // (null) pointer before the assertion could be evaluated.
+    if (!pFrom) {
+        return nullptr;
+    }
     VERIFY_OR_DEBUG_ASSERT(pFrom->type() == QStandardItem::UserType) {
         return nullptr;
     }
@@ -157,7 +163,7 @@ ColorPalette ColorPaletteEditorModel::getColorPalette(
         QStandardItem* pColorItem = item(i, 0);
 
         const auto* pHotcueIndexItem = toHotcueIndexListItem(item(i, 1));
-        if (!pHotcueIndexItem) {
+        if (!pColorItem || !pHotcueIndexItem) {
             continue;
         }
 
