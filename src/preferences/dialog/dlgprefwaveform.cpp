@@ -357,8 +357,15 @@ void DlgPrefWaveform::slotUpdate() {
                 pFactory->getBackendFromConfig() != WaveformWidgetBackend::None;
         useAccelerationCheckBox->setChecked(isAccelerationEnabled);
     } else {
-        graphicsApiStatusData->setText(tr("OpenGL not available") + ": " +
-                pFactory->getOpenGLVersion());
+        const QString openGlVersion = pFactory->getOpenGLVersion();
+        if (CmdlineArgs::Instance().getSafeMode()) {
+            graphicsApiStatusData->setText(tr("OpenGL disabled in safe mode"));
+        } else if (openGlVersion.isEmpty()) {
+            graphicsApiStatusData->setText(tr("OpenGL not available"));
+        } else {
+            graphicsApiStatusData->setText(
+                    tr("OpenGL version not supported: %1").arg(openGlVersion));
+        }
         useAccelerationCheckBox->setEnabled(false);
         useAccelerationCheckBox->setChecked(false);
     }
