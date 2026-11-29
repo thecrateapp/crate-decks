@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 #include <memory>
 
+#include "config.h"
 #include "crate/cache/audiocache.h"
 #include "crate/cratepreferences.h"
 #include "crate/crateservers.h"
@@ -87,7 +88,8 @@ DlgPrefCrate::DlgPrefCrate(QWidget* pParent, CrateServers* pServers, const QStri
     setParagraph(pIntro,
             tr("Crate servers are the library and the brain of Decks: your tracks, "
                "Crate's analysis, recommendations and Smart Mix. Sessions are kept in the "
-               "system keychain; nothing is stored in mixxx.cfg."),
+               "system keychain; nothing is stored in %1.")
+                    .arg(QLatin1String(MIXXX_SETTINGS_FILE)),
             "fontSizeCaption");
     pIntro->setMaximumWidth(metrics.px("prefsIntroMaxWidth"));
 
