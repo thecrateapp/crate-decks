@@ -151,13 +151,6 @@
       "treatment": "rule"
     },
     {
-      "source": "Crate servers are the library and the brain of Decks: your tracks, Crate's analysis, recommendations and Smart Mix. Sessions are kept in the system keychain; nothing is stored in mixxx.cfg.",
-      "files": [
-        "src/crate/ui/dlgprefcrate.cpp"
-      ],
-      "treatment": "rule"
-    },
-    {
       "source": "Try renaming it and restarting Mixxx.",
       "files": [
         "src/database/mixxxdb.cpp"
