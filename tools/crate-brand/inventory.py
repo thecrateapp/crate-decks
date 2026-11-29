@@ -110,8 +110,6 @@ OWN_PENDING = (
     "src/crate/db/crateserverschema.cpp",
     "src/crate/ui/crateprefsections.cpp",
     "src/crate/ui/crateprefsections.h",
-    "src/crate/ui/dlgprefcrate.cpp",
-    "src/crate/ui/dlgprefcrate.h",
     "src/library/crateserver/crateserverfeature.cpp",
     "src/library/crateserver/crateserverfeature.h",
     "src/test/crate/audiocache_test.cpp",
@@ -357,6 +355,13 @@ def scan(repo):
     return strings, sorted(literals)
 
 
+def is_own(rel):
+    """Whether `rel` is a file of Decks' own code, but the brand layer's."""
+    if rel.startswith(OWN_EXEMPT):
+        return False
+    return any(rel == top or rel.startswith(f"{top}/") for top in OWN_PATHS)
+
+
 def own_files(repo):
     """(path, relative path) of every text file of our own to scan."""
     for top in OWN_PATHS:
@@ -506,6 +511,16 @@ def problems(inventory):
     """Entries that need a decision before the inventory is complete."""
     found = []
     for entry in inventory["strings"]:
+        # Our own translatable strings are the text Decks shows: they name
+        # Decks and its files themselves, never through the brand rule (which
+        # the screenshots and anything without the BrandTranslator do not
+        # apply), and no reason excuses them, OWN_PENDING or not
+        for rel in entry["files"]:
+            if is_own(rel):
+                found.append(
+                    f"our own visible text names Mixxx, {rel}: "
+                    f"{entry['source']!r} (name Decks and its files)"
+                )
         treatment = entry.get("treatment")
         if treatment not in ("rule", "text", "keep"):
             found.append(

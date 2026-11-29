@@ -212,6 +212,51 @@ def test_check_fails_on_our_code_naming_mixxx(tmp_path, capsys):
     assert inventory.main(["--repo", str(repo), "--check"]) == 0
 
 
+CRATE_PAGE = (
+    "void CratePrefsSection::setup() {\n"
+    "    setParagraph(pIntro,\n"
+    '            tr("Sessions are kept in the system keychain; "\n'
+    '               "nothing is stored in mixxx.cfg."));\n'
+    "}\n"
+)
+
+
+def test_check_fails_on_our_visible_text_naming_mixxx(tmp_path, capsys):
+    # Our own tr() strings are the text Decks shows: they name Decks and its
+    # files themselves. The brand rule is for Mixxx's text; the screenshots
+    # and anything without the BrandTranslator never apply it. No reason
+    # excuses one, and a file of OWN_PENDING is no exception: the Crate page
+    # said "nothing is stored in mixxx.cfg" (2026-11-29)
+    repo = make_own_repo(tmp_path)
+    assert "src/crate/ui/crateprefsections.cpp" in inventory.OWN_PENDING
+    page = repo / "src" / "crate" / "ui" / "crateprefsections.cpp"
+    page.parent.mkdir(parents=True)
+    page.write_text(CRATE_PAGE, encoding="utf-8")
+    assert inventory.main(["--repo", str(repo)]) == 0
+    path = repo / inventory.INVENTORY
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for entry in data["literals"] + data["own"]:
+        entry["why"] = "test"
+    for entry in data["strings"]:
+        entry["why"] = "test"
+    path.write_text(inventory.dump(data), encoding="utf-8")
+    capsys.readouterr()
+
+    assert inventory.main(["--repo", str(repo), "--check"]) == 1
+    assert (
+        "our own visible text names Mixxx, "
+        "src/crate/ui/crateprefsections.cpp: 'Sessions are kept in the "
+        "system keychain; nothing is stored in mixxx.cfg.'"
+        in capsys.readouterr().out
+    )
+
+    page.write_text(
+        CRATE_PAGE.replace("mixxx.cfg", "crate-decks.cfg"), encoding="utf-8"
+    )
+    assert inventory.main(["--repo", str(repo)]) == 0
+    assert inventory.main(["--repo", str(repo), "--check"]) == 0
+
+
 def make_old_name_repo(tmp_path):
     repo = make_own_repo(tmp_path)
     (repo / "src" / "dlgold.cpp").write_text(
