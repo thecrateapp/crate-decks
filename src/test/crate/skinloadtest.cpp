@@ -1527,8 +1527,9 @@ TEST_F(CrateSkinLoadTest, DeckShowsBufferingAndTheDownloadedLane) {
                             QStringLiteral("CrateDownloadedRangesSlot"))
                     .isEmpty());
     // Hidden, not deleted: upstream's keyboard filter keeps the skin's widgets
-    for (const QLabel* pSlot : decks.skin()->findChildren<QLabel*>(
-                 QStringLiteral("CrateDownloadedRangesSlotPlaced"))) {
+    const QList<QLabel*> placed =
+            decks.skin()->findChildren<QLabel*>(QStringLiteral("CrateDownloadedRangesSlotPlaced"));
+    for (const QLabel* pSlot : placed) {
         EXPECT_TRUE(pSlot->isHidden());
     }
     const QList<crate::widgets::DownloadedRanges*> lanes =
@@ -3646,7 +3647,9 @@ TEST_F(CrateSkinScreenshots, Progressive) {
     // Deck A's head and overview, three times as large
     QWidget* pBox = nullptr;
     // The lane on screen: each layout of the skin has its own
-    for (auto* pLane : decks.skin()->findChildren<crate::widgets::DownloadedRanges*>()) {
+    const QList<crate::widgets::DownloadedRanges*> lanes =
+            decks.skin()->findChildren<crate::widgets::DownloadedRanges*>();
+    for (const crate::widgets::DownloadedRanges* pLane : lanes) {
         if (pLane->isActive() && pLane->isVisible() &&
                 (!pBox || pLane->width() > pBox->width())) {
             pBox = pLane->parentWidget();
