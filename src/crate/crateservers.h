@@ -34,6 +34,10 @@ namespace cache {
 class AudioCache;
 } // namespace cache
 
+namespace playback {
+class ProgressivePlayback;
+} // namespace playback
+
 namespace writeback {
 class CrateCorrections;
 class CrateCueSync;
@@ -102,6 +106,13 @@ class CrateServers : public QObject {
     /// The cache and analysis choices of the Crate preferences page.
     CratePreferences* preferences() const {
         return m_pPreferences.get();
+    }
+
+    /// The playback rules of the decks that read a track while it
+    /// downloads (plan F4b.PR3), with their controls; created by start(),
+    /// before the skin binds them. nullptr before.
+    playback::ProgressivePlayback* progressivePlayback() const {
+        return m_pPlayback.get();
     }
 
     /// The audio cache of every server (design D4), created the first time
@@ -192,6 +203,7 @@ class CrateServers : public QObject {
     /// Removed servers, kept until their sign-out reached the server.
     std::vector<std::unique_ptr<Server>> m_retired;
     std::unique_ptr<CratePreferences> m_pPreferences;
+    std::unique_ptr<playback::ProgressivePlayback> m_pPlayback;
     std::unique_ptr<cache::AudioCache> m_pAudioCache;
     std::unique_ptr<writeback::Outbox> m_pOutbox;
     std::unique_ptr<writeback::HistoryReporter> m_pHistory;
