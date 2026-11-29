@@ -206,6 +206,14 @@ void DlgPrefCrate::bindPreferences() {
             &QCheckBox::toggled,
             pPreferences,
             &CratePreferences::setPrewarmCompatibles);
+    connect(m_pCache->progressivePlayback(),
+            &QCheckBox::toggled,
+            pPreferences,
+            &CratePreferences::setProgressivePlayback);
+    connect(m_pCache,
+            &CacheSection::secondsAheadChosen,
+            pPreferences,
+            &CratePreferences::setProgressiveSecondsAhead);
     connect(m_pSmartMix->keylock(),
             &QCheckBox::toggled,
             pPreferences,
@@ -253,6 +261,8 @@ void DlgPrefCrate::showPreferences() {
     const CratePreferences* pPreferences = m_pServers->preferences();
     m_pCache->prefetchAutoDj()->setChecked(pPreferences->prefetchAutoDj());
     m_pCache->prewarm()->setChecked(pPreferences->prewarmCompatibles());
+    m_pCache->progressivePlayback()->setChecked(pPreferences->progressivePlayback());
+    m_pCache->showSecondsAhead(pPreferences->progressiveSecondsAhead());
     m_pSmartMix->keylock()->setChecked(pPreferences->smartMixKeylock());
     m_pSmartMix->showAssistTransition(pPreferences->smartMixAssistTransitionSeconds());
     m_pAnalysis->keyFromCrate()->setChecked(pPreferences->keyFromCrate());
@@ -344,6 +354,8 @@ void DlgPrefCrate::slotResetToDefaults() {
     pPreferences->setCacheDirectory(QString());
     pPreferences->setPrefetchAutoDj(true);
     pPreferences->setPrewarmCompatibles(true);
+    pPreferences->setProgressivePlayback(false);
+    pPreferences->setProgressiveSecondsAhead(CratePreferences::kDefaultProgressiveSecondsAhead);
     pPreferences->setSmartMixKeylock(true);
     pPreferences->setSmartMixAssistTransitionSeconds(
             CratePreferences::kDefaultAssistTransitionSeconds);
