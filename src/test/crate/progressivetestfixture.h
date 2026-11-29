@@ -63,7 +63,7 @@ inline std::vector<CSAMPLE> readFrames(
 /// What FFmpeg decodes of the whole file at `path` in `range` (all of it
 /// by default): what a progressive read must give.
 inline std::vector<CSAMPLE> decodeWholeFile(
-        const QString& path, std::optional<mixxx::IndexRange> range = std::nullopt) {
+        const QString& path, const std::optional<mixxx::IndexRange>& range = std::nullopt) {
     mixxx::SoundSourceFFmpeg source(QUrl::fromLocalFile(path));
     if (source.open(mixxx::AudioSource::OpenMode::Strict) !=
             mixxx::AudioSource::OpenResult::Succeeded) {

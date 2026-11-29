@@ -97,7 +97,7 @@ class ProgressiveReader {
   public:
     ProgressiveReader(const QUrl& url,
             const ProgressiveRegistry* pRegistry,
-            std::optional<mixxx::IndexRange> range = std::nullopt)
+            const std::optional<mixxx::IndexRange>& range = std::nullopt)
             : m_thread([this, url, pRegistry, range] {
                   SoundSourceCrateProgressive source(url, pRegistry);
                   const OpenResult result = source.open(OpenMode::Strict);

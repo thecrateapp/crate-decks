@@ -55,18 +55,25 @@ class Deck {
               m_reader(group, std::move(pConfig), mixxx::audio::ChannelCount::stereo()),
               m_buffer(kCallbackFrames * 2) {
         m_reader.setScheduler(pScheduler);
-        QObject::connect(&m_reader,
+        // On the worker's thread, as EngineBuffer gets them
+        QObject::connect(
+                &m_reader,
                 &CachingReader::trackLoaded,
+                &m_reader,
                 [this](TrackPointer,
                         mixxx::audio::SampleRate,
                         mixxx::audio::ChannelCount,
                         mixxx::audio::FramePos frames) {
                     m_frames = static_cast<SINT>(frames.value());
                     m_loaded = true;
-                });
-        QObject::connect(&m_reader,
+                },
+                Qt::DirectConnection);
+        QObject::connect(
+                &m_reader,
                 &CachingReader::trackLoadFailed,
-                [this](const TrackPointer&, const QString&) { m_failed = true; });
+                &m_reader,
+                [this](const TrackPointer&, const QString&) { m_failed = true; },
+                Qt::DirectConnection);
     }
 
     CachingReader& reader() {
