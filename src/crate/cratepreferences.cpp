@@ -15,6 +15,8 @@ constexpr const char* kCacheDirectory = "CacheDirectory";
 constexpr const char* kCacheLimitBytes = "CacheLimitBytes";
 constexpr const char* kPrefetchAutoDj = "PrefetchAutoDj";
 constexpr const char* kPrewarmCompatibles = "PrewarmCompatibles";
+constexpr const char* kProgressivePlayback = "ProgressivePlayback";
+constexpr const char* kProgressiveSecondsAhead = "ProgressiveSecondsAhead";
 constexpr const char* kKeyFromCrate = "KeyFromCrate";
 constexpr const char* kStemsOnGpu = "StemsOnGpu";
 constexpr const char* kStemsFineTuned = "StemsFineTuned";
@@ -144,6 +146,42 @@ int CratePreferences::historyMinimumSeconds() const {
     bool ok = false;
     const int seconds = m_pConfig->getValueString(keyOf(kHistoryMinimumSeconds)).toInt(&ok);
     return ok ? std::max(0, seconds) : kDefaultHistoryMinimumSeconds;
+}
+
+bool CratePreferences::progressivePlayback() const {
+    return flag(kProgressivePlayback, false);
+}
+
+void CratePreferences::setProgressivePlayback(bool enabled) {
+    if (setFlag(kProgressivePlayback, enabled, false)) {
+        emit progressivePlaybackChanged(enabled);
+    }
+}
+
+int CratePreferences::progressiveSecondsAhead() const {
+    if (!m_pConfig) {
+        return m_progressiveSecondsAhead;
+    }
+    bool ok = false;
+    const int seconds = m_pConfig->getValueString(keyOf(kProgressiveSecondsAhead)).toInt(&ok);
+    return ok ? std::clamp(seconds,
+                        kMinimumProgressiveSecondsAhead,
+                        kMaximumProgressiveSecondsAhead)
+              : kDefaultProgressiveSecondsAhead;
+}
+
+void CratePreferences::setProgressiveSecondsAhead(int seconds) {
+    const int bounded = std::clamp(
+            seconds, kMinimumProgressiveSecondsAhead, kMaximumProgressiveSecondsAhead);
+    if (bounded == progressiveSecondsAhead()) {
+        return;
+    }
+    if (m_pConfig) {
+        m_pConfig->setValue(keyOf(kProgressiveSecondsAhead), QString::number(bounded));
+    } else {
+        m_progressiveSecondsAhead = bounded;
+    }
+    emit progressiveSecondsAheadChanged(bounded);
 }
 
 int CratePreferences::smartMixAssistTransitionSeconds() const {

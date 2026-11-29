@@ -905,8 +905,27 @@ bool SoundSourceProxy::openSoundSource(
         const mixxx::AudioSource::OpenParams& params) {
     auto openMode = mixxx::SoundSource::OpenMode::Strict;
     int attemptCount = 0;
+#ifdef __CRATE__
+    // Decks (D14): a file still downloading is read by its own provider or
+    // by none; any other would read zeros where no bytes have arrived
+    const bool crateDownloading = crate::cache::ProgressiveRegistry::instance().isDownloading(
+            getUrl().toLocalFile());
+    const auto isCrateProvider = [this] {
+#ifdef __FFMPEG__
+        return m_pProvider->getDisplayName() ==
+                crate::sources::SoundSourceProviderCrateProgressive::kDisplayName;
+#else
+        return false;
+#endif
+    };
+#endif
     while (m_pProvider && m_pSoundSource) {
         ++attemptCount;
+#ifdef __CRATE__
+        if (crateDownloading && !isCrateProvider()) {
+            break;
+        }
+#endif
         const mixxx::SoundSource::OpenResult openResult =
                 m_pSoundSource->open(openMode, params);
         if (openResult == mixxx::SoundSource::OpenResult::Succeeded) {
@@ -920,7 +939,14 @@ bool SoundSourceProxy::openSoundSource(
                     << m_pProvider->getDisplayName();
             m_pSoundSource->close(); // cleanup
         } else {
+#ifdef __CRATE__
+            // It passes on every file that is not downloading: no warning
+            (openResult == mixxx::SoundSource::OpenResult::Aborted && isCrateProvider()
+                            ? kLogger.debug()
+                            : kLogger.warning())
+#else
             kLogger.warning()
+#endif
                     << "Failed to open file"
                     << getUrl().toString(QUrl::PreferLocalFile)
                     << "with provider"

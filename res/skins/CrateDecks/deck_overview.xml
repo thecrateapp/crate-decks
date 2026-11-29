@@ -1,6 +1,8 @@
 <!--
   Overview of a deck with the palette of design 14.3 (logo bands on A and C,
-  greys on B and D), the played part dimmed and cues in the deck colour.
+  greys on B and D), the played part dimmed and cues in the deck colour,
+  and under it the lane of the parts downloaded of a track that plays while
+  it downloads (plan F4b.PR3).
 Variables: ChanNum, Size, plus the colours CrateDeck, WaveLow, WaveMid and
   WaveHigh of the deck's pair
 -->
@@ -8,7 +10,7 @@ Variables: ChanNum, Size, plus the colours CrateDeck, WaveLow, WaveMid and
   <SetVariable name="Group">[Channel<Variable name="ChanNum"/>]</SetVariable>
   <WidgetGroup>
     <ObjectName>CrateOverviewBox<Variable name="Size"/></ObjectName>
-    <Layout>horizontal</Layout>
+    <Layout>vertical</Layout>
     <SizePolicy>me,me</SizePolicy>
     <Children>
       <Overview>
@@ -68,6 +70,12 @@ Variables: ChanNum, Size, plus the colours CrateDeck, WaveLow, WaveMid and
           <Opacity>0.12</Opacity>
         </MarkRange>
       </Overview>
+      <!-- Replaced by the lane (crate::widgets::DownloadedRanges) of the
+           deck it names when the skin loads -->
+      <Label>
+        <ObjectName>CrateDownloadedRangesSlot</ObjectName>
+        <Text><Variable name="Group"/></Text>
+      </Label>
     </Children>
     <Connection>
       <ConfigKey>[CrateDecks],layout_short</ConfigKey>

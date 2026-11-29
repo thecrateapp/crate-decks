@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QMutex>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <memory>
 
@@ -48,6 +49,10 @@ class ProgressiveRegistry {
     QHash<QString, std::weak_ptr<ProgressiveDownload>> m_downloads;
 };
 
+/// The file types that are read while they download: FLAC, AAC and ALAC
+/// (M4A) and Opus. MP3 downloads whole (plan F4b, F0 Q17).
+QStringList progressiveFileTypes();
+
 /// The abort flag of the thread that reads progressive files, for as long
 /// as it lives (plan F4b.PR2): a read that waits for bytes stops when it
 /// says so, or when abortReaders() is called. The deck readers
@@ -71,6 +76,10 @@ class ReaderAbortScope {
 /// Whether a read of the calling thread must stop waiting: its
 /// ReaderAbortScope says so, or abortReaders() was called.
 bool isReaderAborted();
+/// Whether the calling thread has a ReaderAbortScope: it reads for a deck
+/// or an analyzer, and stops waiting when it is told to. Only such a thread
+/// opens a file still downloading (plan F4b.PR3, decision 6).
+bool hasReaderAbortScope();
 /// The application quits (the start of CoreServices::finalize()): every
 /// read that waits for bytes stops, on every thread, from now on.
 void abortReaders();

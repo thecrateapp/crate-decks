@@ -2,12 +2,16 @@
 
 #include <gtest/gtest.h>
 
+#include <QMutex>
+#include <QMutexLocker>
 #include <QTest>
 #include <QUrl>
 #include <atomic>
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "crate/cache/progressivedownload.h"
@@ -21,8 +25,8 @@
 // TEST_GAP: MP3 is not read while it downloads (F0 Q17: the FFmpeg source
 // cannot decode MP3 with FFmpeg 9, whole files included); only that the
 // provider does not claim it is tested.
-// TEST_GAP: the playback rules over the reads (10 s ahead, 1.2x, BUFFERING)
-// are F4b.PR3's.
+// The playback rules over the reads (10 s ahead, 1.2x, BUFFERING) are in
+// progressiveguard_test.cpp.
 
 namespace {
 
@@ -365,6 +369,119 @@ TEST_F(SoundSourceCrateProgressiveTest, RestartedDownloadIsOpenedAgain) {
     ASSERT_TRUE(reopened.opened());
     EXPECT_EQ(0, reopened.shortReads);
     EXPECT_TRUE(decodeWholeFile(sourceOf(kAlac)) == reopened.samples);
+}
+
+/// The messages logged while it lives, with their level.
+class MessageRecorder {
+  public:
+    MessageRecorder() {
+        s_pRecorder = this;
+        m_previous = qInstallMessageHandler(&MessageRecorder::handle);
+    }
+    ~MessageRecorder() {
+        qInstallMessageHandler(m_previous);
+        s_pRecorder = nullptr;
+    }
+    MessageRecorder(const MessageRecorder&) = delete;
+    MessageRecorder& operator=(const MessageRecorder&) = delete;
+
+    /// The messages of `type` that contain `text`.
+    int count(QtMsgType type, const QString& text) const {
+        const QMutexLocker locker(&m_mutex);
+        int found = 0;
+        for (const auto& [messageType, message] : m_messages) {
+            if (messageType == type && message.contains(text)) {
+                ++found;
+            }
+        }
+        return found;
+    }
+
+  private:
+    static void handle(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+        Q_UNUSED(context);
+        if (MessageRecorder* const pRecorder = s_pRecorder) {
+            const QMutexLocker locker(&pRecorder->m_mutex);
+            pRecorder->m_messages.emplace_back(type, message);
+        }
+    }
+
+    static inline MessageRecorder* s_pRecorder = nullptr;
+    QtMessageHandler m_previous = nullptr;
+    mutable QMutex m_mutex;
+    std::vector<std::pair<QtMsgType, QString>> m_messages;
+};
+
+/// Opens `path` as the application does, through SoundSourceProxy and its
+/// providers; the name of the provider that opened it, or empty.
+QString openWithProxy(const QString& path) {
+    SoundSourceProxy proxy(Track::newTemporary(path));
+    if (!proxy.openAudioSource()) {
+        return QString();
+    }
+    return proxy.getProvider()->getDisplayName();
+}
+
+/// Decision 1 of F4b.PR3: a file registered as a progressive download is
+/// never handed to the next provider, which would read zeros where no bytes
+/// have arrived. Decision 6: a thread without an abort flag (stem jobs,
+/// exports) never opens it either.
+TEST_F(SoundSourceCrateProgressiveTest, NoOtherProviderOpensAFileUnderWay) {
+    ProgressiveRegistry& registry = ProgressiveRegistry::instance();
+    const auto pDownload = m_crate.start(
+            sourceOf(kFlac), QStringLiteral("track.flac"), kFlacHead, kTail);
+    const QString path = m_crate.targetPath(QStringLiteral("track.flac"));
+    registry.add(path, pDownload);
+    ASSERT_TRUE(m_crate.serveHeadAndTail(*pDownload, kFlacHead, kTail));
+
+    // The main thread, where the download runs
+    EXPECT_EQ(QString(), openWithProxy(path));
+
+    // A thread without an abort flag of its own
+    std::atomic<bool> done{false};
+    QString withoutFlag = QStringLiteral("not run");
+    std::thread stemJob([&] {
+        withoutFlag = openWithProxy(path);
+        done = true;
+    });
+    EXPECT_TRUE(QTest::qWaitFor([&] { return done.load(); }, ProgressiveTestServer::kWaitMs));
+    stemJob.join();
+    EXPECT_EQ(QString(), withoutFlag);
+
+    // A deck's reader: its own provider
+    QString onReader;
+    {
+        ReaderThread reader([&] {
+            onReader = openWithProxy(path);
+        });
+        ASSERT_TRUE(reader.waitDone());
+    }
+    EXPECT_EQ(SoundSourceProviderCrateProgressive::kDisplayName, onReader);
+
+    // Complete: every decoder reads it
+    ASSERT_TRUE(m_crate.pumpUntil(
+            [&] { return pDownload->state() == ProgressiveDownload::State::Complete; },
+            256 * kKiB));
+    EXPECT_FALSE(openWithProxy(path).isEmpty());
+    registry.remove(path, pDownload.get());
+}
+
+/// Decision 2 of F4b.PR3: the progressive provider passes every FLAC, M4A
+/// and Opus that is not downloading to the next one, so its Aborted is
+/// logged at debug level, not as a warning.
+TEST_F(SoundSourceCrateProgressiveTest, AbortedIsNotAWarning) {
+    const QString wholeFile = sourceOf(kFlac);
+    QString provider;
+    MessageRecorder messages;
+    {
+        ReaderThread reader([&] {
+            provider = openWithProxy(wholeFile);
+        });
+        ASSERT_TRUE(reader.waitDone());
+    }
+    EXPECT_FALSE(provider.isEmpty());
+    EXPECT_NE(SoundSourceProviderCrateProgressive::kDisplayName, provider);
+    EXPECT_EQ(0, messages.count(QtWarningMsg, SoundSourceProviderCrateProgressive::kDisplayName));
 }
 
 } // namespace

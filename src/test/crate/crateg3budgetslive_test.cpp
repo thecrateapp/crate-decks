@@ -67,11 +67,14 @@
 #include "crate/analysis/analysisimporter.h"
 #include "crate/analysis/profilestore.h"
 #include "crate/cache/audiocache.h"
+#include "crate/cache/progressiveregistry.h"
 #include "crate/crateaddserverflow.h"
+#include "crate/cratepreferences.h"
 #include "crate/crateservers.h"
 #include "crate/library/cratelibrarystore.h"
 #include "crate/library/crateloadcoordinator.h"
 #include "crate/library/cratesearch.h"
+#include "crate/playback/progressiveplayback.h"
 #include "crate/session/cratesecretstore.h"
 #include "crate/session/cratesession.h"
 #include "database/mixxxdb.h"
@@ -679,6 +682,12 @@ class CrateG3BudgetsLive : public MixxxDbTest, SoundSourceProviderRegistration {
         dependencies.pTrackCollectionManager = m_pTrackCollectionManager.get();
         dependencies.pDbConnectionPool = dbConnectionPooler();
         dependencies.pServers = m_pServers.get();
+        // The progressive tests follow the decks' tracks, as the
+        // application does (F4b.PR3); the others measure as in G3
+        if (QString::fromUtf8(::testing::UnitTest::GetInstance()->current_test_info()->name())
+                        .startsWith(QLatin1String("Progressive"))) {
+            dependencies.pPlayerInfo = &PlayerInfo::instance();
+        }
         return dependencies;
     }
 
@@ -2360,6 +2369,367 @@ TEST_F(CrateG3BudgetsLive, AutoDjFirstLoad) {
                     {QStringLiteral("call_ms"), passes},
                     {QStringLiteral("main_thread"), mainThread(stalls)},
             });
+}
+
+// F4b.PR3: tracks that play while they download, measured against the
+// budget of design §9 for D14: click to playable within 1 s on the LAN with
+// any file, within 3 s for a 40 MB FLAC at 20 Mbit/s. Run through the
+// measuring proxy with --rate-mbit 300 (LAN) and 20 (WAN). Progressive
+// playback is turned on here; MP3 downloads whole, as it must.
+struct ProgressiveTiming {
+    QString format;
+    QString uid;
+    qint64 bytes = -1;
+    bool progressive = false;
+    double loadedMs = -1.0;
+    double playableMs = -1.0;
+    double firstAudioMs = -1.0;
+    double downloadedAtPlayable = -1.0;
+    bool heldPlay = false;
+};
+
+class ProgressiveLive {
+  public:
+    static double vu(const QString& group) {
+        return ControlObject::get(ConfigKey(group, QStringLiteral("vu_meter")));
+    }
+    static double control(const QString& group, const char* item) {
+        return ControlObject::get(ConfigKey(group, QLatin1String(item)));
+    }
+    static void set(const QString& group, const char* item, double value) {
+        ControlObject::set(ConfigKey(group, QLatin1String(item)), value);
+    }
+};
+
+TEST_F(CrateG3BudgetsLive, ProgressiveLoads) {
+    m_pServers->preferences()->setProgressivePlayback(true);
+    crate::playback::ProgressiveGuard* pGuard =
+            m_pServers->progressivePlayback()->guard(kDeck1);
+    MainThreadStalls stalls;
+    m_pStalls = &stalls;
+    Csv csv({QStringLiteral("format"),
+            QStringLiteral("uid"),
+            QStringLiteral("bytes"),
+            QStringLiteral("progressive"),
+            QStringLiteral("loaded_ms"),
+            QStringLiteral("playable_ms"),
+            QStringLiteral("first_audio_ms"),
+            QStringLiteral("downloaded_at_playable"),
+            QStringLiteral("held_play")});
+    QJsonObject formats;
+    Deck* pDeck = m_pPlayerManager->getDeck(0);
+    EngineBuffer* pBuffer = pDeck->getEngineDeck()->getEngineBuffer();
+    for (const auto& [name, rows] :
+            {std::pair<QString, int>{kFlacs, 20}, std::pair<QString, int>{kMp3s, 19}}) {
+        stalls.pause();
+        CrateServerTrackModel* pModel = showInTable(name, rows);
+        stalls.resume();
+        ASSERT_NE(nullptr, pModel) << name.toStdString();
+        std::vector<double> playable;
+        std::vector<double> firstAudio;
+        std::vector<double> playable40;
+        QString format;
+        for (int row = 0; row < pModel->rowCount(); ++row) {
+            const QString uid = pModel->entityUid(row);
+            const TrackInfo info = trackInfo(uid);
+            ProgressiveTiming timing;
+            timing.uid = uid;
+            timing.format = info.format;
+            timing.bytes = info.bytes;
+            format = info.format;
+            WTrackTableView* pView = m_pView.get();
+            m_driveEngine = true;
+            const qint64 clickNs = m_clock.nsecsElapsed();
+            setPhase(QStringLiteral("progressive %1: until playable").arg(uid));
+            pView->selectionModel()->select(pModel->index(row, 0),
+                    QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            pView->loadSelectedTrackToGroup(kDeck1,
+#ifdef __STEM__
+                    mixxx::StemChannelSelection(),
+#endif
+                    false);
+            crate::cache::AudioCache* pCache = cache();
+            const QString serverId = m_serverId;
+            const auto isOurs = [pCache, serverId, uid](const TrackPointer& pTrack) {
+                const auto key = pTrack ? pCache->trackOfFile(pTrack->getLocation()) : std::nullopt;
+                return key && key->serverId == serverId && key->entityUid == uid;
+            };
+            const bool loaded = wait(
+                    [&] {
+                        return isOurs(pBuffer->getLoadedTrack()) && pBuffer->isTrackLoaded();
+                    },
+                    kLoadWaitMs);
+            EXPECT_TRUE(loaded) << uid.toStdString();
+            timing.loadedMs = msBetween(clickNs, m_clock.nsecsElapsed());
+            if (loaded) {
+                const QString path = pBuffer->getLoadedTrack()->getLocation();
+                timing.progressive =
+                        crate::cache::ProgressiveRegistry::instance()
+                                .isDownloading(path);
+                // Playable: the deck is not buffering (a whole file never is)
+                wait(
+                        [&] {
+                            pGuard->update();
+                            return ProgressiveLive::control(kDeck1, "crate_buffering") == 0.0;
+                        },
+                        kLoadWaitMs);
+                timing.playableMs = msBetween(clickNs, m_clock.nsecsElapsed());
+                if (const auto pDownload =
+                                crate::cache::ProgressiveRegistry::instance()
+                                        .find(path)) {
+                    timing.downloadedAtPlayable =
+                            static_cast<double>(pDownload->downloadedRanges().coveredBytes()) /
+                            static_cast<double>(std::max<qint64>(1, pDownload->byteLength()));
+                }
+                // The DJ presses play
+                setPhase(QStringLiteral("progressive %1: until audio").arg(uid));
+                ProgressiveLive::set(kDeck1, "play", 1.0);
+                if (ProgressiveLive::control(kDeck1, "play") == 0.0) {
+                    timing.heldPlay = true;
+                    pGuard->confirmPlay();
+                }
+                wait(
+                        [&] {
+                            return ProgressiveLive::vu(kDeck1) > 0.0;
+                        },
+                        10000);
+                timing.firstAudioMs = ProgressiveLive::vu(kDeck1) > 0.0
+                        ? msBetween(clickNs, m_clock.nsecsElapsed())
+                        : -1.0;
+                ProgressiveLive::set(kDeck1, "play", 0.0);
+                // Ejected: the next track loads into an empty deck
+                ProgressiveLive::set(kDeck1, "eject", 1.0);
+                ProgressiveLive::set(kDeck1, "eject", 0.0);
+                wait(
+                        [&] {
+                            return !pBuffer->getLoadedTrack();
+                        },
+                        5000);
+                wait(
+                        [] {
+                            return false;
+                        },
+                        700);
+            }
+            m_driveEngine = false;
+            playable.push_back(timing.playableMs);
+            firstAudio.push_back(timing.firstAudioMs);
+            if (timing.bytes >= 35 * 1000 * 1000 && timing.bytes <= 45 * 1000 * 1000) {
+                playable40.push_back(timing.playableMs);
+            }
+            csv.row({timing.format,
+                    timing.uid,
+                    QString::number(timing.bytes),
+                    timing.progressive ? QStringLiteral("yes") : QStringLiteral("no"),
+                    number(timing.loadedMs),
+                    number(timing.playableMs),
+                    number(timing.firstAudioMs),
+                    number(timing.downloadedAtPlayable),
+                    timing.heldPlay ? QStringLiteral("yes") : QStringLiteral("no")});
+            std::cout << measureLine(QStringLiteral(
+                    "%1 %2 (%3 MB, %4): playable %5 ms, audio %6 ms")
+                            .arg(timing.format,
+                                    uid,
+                                    number(static_cast<double>(timing.bytes) /
+                                            1e6),
+                                    timing.progressive
+                                            ? QStringLiteral("progressive")
+                                            : QStringLiteral("whole"),
+                                    number(timing.playableMs),
+                                    number(timing.firstAudioMs)));
+        }
+        formats.insert(format,
+                QJsonObject{
+                        {QStringLiteral("tracks"), static_cast<int>(playable.size())},
+                        {QStringLiteral("click_to_playable_ms"), stats(playable)},
+                        {QStringLiteral("click_to_first_audio_ms"), stats(firstAudio)},
+                        {QStringLiteral("click_to_playable_35_45_mb_ms"), stats(playable40)},
+                });
+    }
+    stalls.pause();
+    std::cout << measureLine(QStringLiteral("ProgressiveLoads: ") + stalls.summary());
+    ASSERT_TRUE(csv.write(outPath(QStringLiteral("progressive-loads.csv"))));
+    record(QStringLiteral("ProgressiveLoads"),
+            QJsonObject{
+                    {QStringLiteral("formats"), formats},
+                    {QStringLiteral("budget_ms"),
+                            QJsonObject{{QStringLiteral("lan_click_to_playable"), 1000},
+                                    {QStringLiteral("wan_20_mbit_40_mb_flac_click_to_playable"),
+                                            3000}}},
+                    {QStringLiteral("longest_engine_callback_ms"), m_longestEngineMs},
+                    {QStringLiteral("main_thread"), mainThread(stalls)},
+            });
+}
+
+// Hot cues into parts that are not downloaded yet, while the deck plays,
+// then eject and quit while a read waits for bytes (design §9: the deck is
+// free within 200 ms).
+TEST_F(CrateG3BudgetsLive, ProgressiveHotCuesEjectAndQuit) {
+    m_pServers->preferences()->setProgressivePlayback(true);
+    crate::playback::ProgressiveGuard* pGuard =
+            m_pServers->progressivePlayback()->guard(kDeck1);
+    CrateServerTrackModel* pModel = showInTable(kFlacs, 20);
+    ASSERT_NE(nullptr, pModel);
+    Deck* pDeck = m_pPlayerManager->getDeck(0);
+    EngineBuffer* pBuffer = pDeck->getEngineDeck()->getEngineBuffer();
+    Csv csv({QStringLiteral("case"),
+            QStringLiteral("uid"),
+            QStringLiteral("position"),
+            QStringLiteral("buffering_seen"),
+            QStringLiteral("ms")});
+    std::vector<double> hotCueMs;
+    std::vector<double> ejectMs;
+    double quitMs = -1.0;
+    const auto loadAndPlay = [&](int row) {
+        const QString uid = pModel->entityUid(row);
+        m_driveEngine = true;
+        m_pView->selectionModel()->select(pModel->index(row, 0),
+                QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        m_pView->loadSelectedTrackToGroup(kDeck1,
+#ifdef __STEM__
+                mixxx::StemChannelSelection(),
+#endif
+                false);
+        const bool loaded = wait(
+                [&] {
+                    return pBuffer->getLoadedTrack() && pBuffer->isTrackLoaded() &&
+                            pBuffer->getLoadedTrack()->getLocation().contains(uid);
+                },
+                kLoadWaitMs);
+        EXPECT_TRUE(loaded) << uid.toStdString();
+        wait(
+                [&] {
+                    pGuard->update();
+                    return ProgressiveLive::control(kDeck1, "crate_buffering") == 0.0;
+                },
+                kLoadWaitMs);
+        ProgressiveLive::set(kDeck1, "play", 1.0);
+        if (ProgressiveLive::control(kDeck1, "play") == 0.0) {
+            pGuard->confirmPlay();
+        }
+        wait(
+                [] {
+                    return false;
+                },
+                300);
+        return uid;
+    };
+    // A hot cue to 40, 60 and 80 % of five FLACs
+    for (int row = 0; row < 5 && row < pModel->rowCount(); ++row) {
+        const QString uid = loadAndPlay(row);
+        for (const double position : {0.4, 0.6, 0.8}) {
+            const qint64 seekNs = m_clock.nsecsElapsed();
+            ProgressiveLive::set(kDeck1, "playposition", position);
+            bool bufferingSeen = false;
+            wait(
+                    [&] {
+                        pGuard->update();
+                        if (ProgressiveLive::control(kDeck1, "crate_buffering") > 0.0) {
+                            bufferingSeen = true;
+                            return false;
+                        }
+                        return bufferingSeen;
+                    },
+                    kLoadWaitMs);
+            const double ms = msBetween(seekNs, m_clock.nsecsElapsed());
+            hotCueMs.push_back(ms);
+            csv.row({QStringLiteral("hot_cue_until_playable"),
+                    uid,
+                    number(position),
+                    bufferingSeen ? QStringLiteral("yes") : QStringLiteral("no"),
+                    number(ms)});
+        }
+        ProgressiveLive::set(kDeck1, "play", 0.0);
+        ProgressiveLive::set(kDeck1, "eject", 1.0);
+        ProgressiveLive::set(kDeck1, "eject", 0.0);
+        wait(
+                [&] {
+                    return !pBuffer->getLoadedTrack();
+                },
+                5000);
+        wait(
+                [] {
+                    return false;
+                },
+                700);
+    }
+    // Eject while a read waits for bytes far ahead: a hot cue there, and
+    // the DJ stops the deck (upstream ejects no playing deck) and ejects it
+    for (int row = 5; row < 10 && row < pModel->rowCount(); ++row) {
+        const QString uid = loadAndPlay(row);
+        ProgressiveLive::set(kDeck1, "playposition", 0.95);
+        wait(
+                [] {
+                    return false;
+                },
+                30);
+        ProgressiveLive::set(kDeck1, "play", 0.0);
+        pGuard->update();
+        const bool buffering = ProgressiveLive::control(kDeck1, "crate_buffering") > 0.0;
+        const qint64 ejectNs = m_clock.nsecsElapsed();
+        ProgressiveLive::set(kDeck1, "eject", 1.0);
+        ProgressiveLive::set(kDeck1, "eject", 0.0);
+        wait(
+                [&] {
+                    return !pBuffer->getLoadedTrack() &&
+                            ProgressiveLive::control(kDeck1, "track_loaded") == 0.0;
+                },
+                5000);
+        const double ms = msBetween(ejectNs, m_clock.nsecsElapsed());
+        ejectMs.push_back(ms);
+        csv.row({QStringLiteral("eject_while_buffering"),
+                uid,
+                QStringLiteral("0.95"),
+                buffering ? QStringLiteral("yes") : QStringLiteral("no"),
+                number(ms)});
+        wait(
+                [] {
+                    return false;
+                },
+                700);
+    }
+    // Quit while a read waits: what CoreServices::finalize() does first,
+    // then the decks go
+    {
+        const QString uid = loadAndPlay(10);
+        ProgressiveLive::set(kDeck1, "playposition", 0.95);
+        wait(
+                [] {
+                    return false;
+                },
+                30);
+        pGuard->update();
+        const bool buffering = ProgressiveLive::control(kDeck1, "crate_buffering") > 0.0;
+        m_driveEngine = false;
+        const qint64 quitNs = m_clock.nsecsElapsed();
+        crate::cache::abortReaders();
+        m_pSoundManager.reset();
+        m_pPlayerManager.reset();
+        quitMs = msBetween(quitNs, m_clock.nsecsElapsed());
+        crate::cache::resetReadersAbortedForTest();
+        csv.row({QStringLiteral("quit_while_buffering"),
+                uid,
+                QStringLiteral("0.95"),
+                buffering ? QStringLiteral("yes") : QStringLiteral("no"),
+                number(quitMs)});
+    }
+    ASSERT_TRUE(csv.write(outPath(QStringLiteral("progressive-hotcues-eject-quit.csv"))));
+    record(QStringLiteral("ProgressiveHotCuesEjectAndQuit"),
+            QJsonObject{
+                    {QStringLiteral("hot_cue_until_playable_ms"), stats(hotCueMs)},
+                    {QStringLiteral("eject_while_buffering_ms"), stats(ejectMs)},
+                    {QStringLiteral("quit_while_buffering_ms"), quitMs},
+                    {QStringLiteral("budget_ms"),
+                            QJsonObject{{QStringLiteral("eject_while_buffering"), 200}}},
+            });
+    std::cout << measureLine(QStringLiteral(
+            "hot cue until playable p50 %1 ms, max %2 ms; eject "
+            "while buffering max %3 ms; quit %4 ms")
+                    .arg(number(median(hotCueMs)),
+                            number(maximum(hotCueMs)),
+                            number(maximum(ejectMs)),
+                            number(quitMs)));
+    EXPECT_LE(maximum(ejectMs), 200.0);
 }
 
 } // namespace

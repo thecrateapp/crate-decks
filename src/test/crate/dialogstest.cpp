@@ -37,6 +37,7 @@
 #include "crate/ui/dialogs/dialogscrim.h"
 #include "crate/ui/dialogs/dialogstyle.h"
 #include "crate/ui/dialogs/levelgauge.h"
+#include "library/crateserver/crateserverfeature.h"
 #include "preferences/configobject.h"
 #include "skin/legacy/launchimage.h"
 #include "skin/skinloader.h"
@@ -670,6 +671,31 @@ TEST_F(CrateDialogsTest, ConfirmationsNameTheirActionAndDestroyOnlyInRed) {
     std::unique_ptr<crate::CrateDialog> pDialog(crate::createConfirmation(notNow));
     EXPECT_QSTRING_EQ(QStringLiteral("Not now"),
             pDialog->findChild<QPushButton*>(QStringLiteral("crateCancel"))->text());
+}
+
+// Play below the playback rules of a track that downloads (plan F4b.PR3):
+// "Play anyway" in cyan, and "Wait", the deck by its letter, the seconds
+// ahead and, when it is too slow, the download's speed.
+TEST_F(CrateDialogsTest, ProgressivePlayAsksWithTheDeckAndWhatIsDownloaded) {
+    const crate::Confirmation slow =
+            crate::library::CrateServerFeature::progressivePlayConfirmation(
+                    QStringLiteral("[Channel2]"), 6.37, 0.8);
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck B"), slow.context);
+    EXPECT_TRUE(slow.text.contains(QStringLiteral("6.3 s"))) << slow.text.toStdString();
+    EXPECT_TRUE(slow.text.contains(QStringLiteral("0.8×"))) << slow.text.toStdString();
+    EXPECT_FALSE(slow.destructive);
+    EXPECT_QSTRING_EQ(QStringLiteral("Play anyway"), slow.action);
+    EXPECT_QSTRING_EQ(QStringLiteral("Wait"), slow.cancel);
+    // Fast enough, or not measured yet: only the seconds
+    const crate::Confirmation fast =
+            crate::library::CrateServerFeature::progressivePlayConfirmation(
+                    QStringLiteral("[Channel1]"), 2, std::nullopt);
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck A"), fast.context);
+    EXPECT_FALSE(fast.text.contains(u'×'));
+    std::unique_ptr<crate::CrateDialog> pDialog(crate::createConfirmation(slow));
+    auto* pConfirm = pDialog->findChild<QPushButton*>(QStringLiteral("crateConfirm"));
+    ASSERT_NE(nullptr, pConfirm);
+    EXPECT_TRUE(pConfirm->isDefault());
 }
 
 // One question is compact: narrower, with a title of about 22 px; dialogs

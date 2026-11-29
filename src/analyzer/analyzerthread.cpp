@@ -133,6 +133,15 @@ void AnalyzerThread::doRun() {
     while (awaitWorkItemsFetched()) {
         DEBUG_ASSERT(m_currentTrack.has_value());
         kLogger.debug() << "Analyzing" << m_currentTrack->getTrack()->getLocation();
+#ifdef __CRATE__
+        // Decks (D14): a track still downloading is analysed once it is
+        // complete; Crate gives its beats, key and cues meanwhile
+        if (crate::cache::ProgressiveRegistry::instance().isDownloading(
+                    m_currentTrack->getTrack()->getLocation())) {
+            emitDoneProgress(kAnalyzerProgressUnknown);
+            continue;
+        }
+#endif
 
         // Get the audio
         mixxx::AudioSourcePointer audioSource =

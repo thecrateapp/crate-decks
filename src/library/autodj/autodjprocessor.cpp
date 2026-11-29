@@ -1,5 +1,8 @@
 #include "library/autodj/autodjprocessor.h"
 
+#ifdef __CRATE__
+#include "crate/cache/progressiveregistry.h"
+#endif
 #include "engine/channels/enginedeck.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/playermanager.h"
@@ -1100,7 +1103,14 @@ TrackPointer AutoDJProcessor::getNextTrackFromQueue() {
                 m_pAutoDJTableModel->index(0, 0));
 
         if (pNextTrack) {
-            if (pNextTrack->getFileInfo().checkFileExists()) {
+            if (pNextTrack->getFileInfo().checkFileExists()
+#ifdef __CRATE__
+                    // Decks (D14): a file still downloading is there at its
+                    // full size; Auto DJ waits for the whole file
+                    && !crate::cache::ProgressiveRegistry::instance().isDownloading(
+                               pNextTrack->getLocation())
+#endif
+            ) {
                 if (m_pendingTrackId.isValid()) {
                     // The file it waited for is there, or another track
                     // went first

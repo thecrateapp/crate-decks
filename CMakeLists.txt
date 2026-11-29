@@ -5386,6 +5386,9 @@ if(CRATE)
       src/crate/cache/progressivedownload.cpp
       src/crate/cache/progressiveregistry.cpp
       src/crate/cache/rangemap.cpp
+      src/crate/playback/audiospan.cpp
+      src/crate/playback/progressiveguard.cpp
+      src/crate/playback/progressiveplayback.cpp
       src/crate/client/cratecapabilities.cpp
       src/crate/client/crateclient.cpp
       src/crate/client/crateserveraddress.cpp
@@ -5471,6 +5474,7 @@ if(CRATE)
       src/crate/ui/widgets/camelotwheelmodel.cpp
       src/crate/ui/widgets/instrumentpainter.cpp
       src/crate/ui/widgets/levelring.cpp
+      src/crate/ui/widgets/downloadedranges.cpp
       src/crate/ui/widgets/transitionplanview.cpp
       src/crate/ui/widgets/transitionplanviewmodel.cpp
       src/crate/writeback/cratecorrections.cpp
@@ -5504,6 +5508,8 @@ if(CRATE)
         src/test/crate/progressiveregistry_test.cpp
         src/test/crate/trackexportwholefiles_test.cpp
         src/test/crate/rangemap_test.cpp
+        src/test/crate/audiospan_test.cpp
+        src/test/crate/progressiveguard_test.cpp
         src/test/crate/cratecapabilities_test.cpp
         src/test/crate/crateclient_test.cpp
         src/test/crate/compatiblesmodel_test.cpp
@@ -5566,6 +5572,7 @@ if(CRATE)
         src/test/crate/camelotwheelmodel_test.cpp
         src/test/crate/camelotwheel_test.cpp
         src/test/crate/levelring_test.cpp
+        src/test/crate/downloadedranges_test.cpp
         src/test/crate/transitionplanview_test.cpp
         src/test/crate/transitionplanviewmodel_test.cpp
     )
@@ -5597,7 +5604,9 @@ if(CRATE)
         mixxx-test
         PRIVATE
           src/test/crate/cachingreaderprogressive_test.cpp
+          src/test/crate/crateprogressiveload_test.cpp
           src/test/crate/metadataimportskip_test.cpp
+          src/test/crate/progressiveanalysis_test.cpp
           src/test/crate/soundsourcecrateprogressive_test.cpp
       )
     endif()

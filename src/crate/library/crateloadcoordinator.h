@@ -10,10 +10,13 @@
 #include <QStringList>
 #include <QThreadPool>
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include "crate/cache/audiocache.h"
 #include "crate/client/crateresult.h"
+#include "crate/playback/audiospan.h"
+#include "crate/playback/progressiveplayback.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 #include "track/trackid.h"
@@ -74,6 +77,23 @@ struct CrateQueuedTrack {
 /// the download ends, a deck that started playing meanwhile keeps its track
 /// unless the deck preferences allow loading into a playing deck
 /// (`[Controls],LoadWhenDeckPlaying`), as for a local track.
+///
+/// With progressive playback on (design D14, plan F4b.PR3), a FLAC, M4A or
+/// Opus track that is not cached plays while it downloads: requestLoad()
+/// starts its progressive download (AudioCache::ensureProgressive()),
+/// registers its file (cache::ProgressiveRegistry) and loads it into the
+/// deck once the head, the tail and the first seconds of its audio
+/// (Options::secondsAhead) are there, with Crate's title, artist and
+/// duration. Its handle is held, and the file registered, while a deck has
+/// the track or is about to: when the last deck lets go of it (eject,
+/// another track) it is unregistered and the download pauses, unless a
+/// ticket waits for it. Each deck that reads it gets the playback rules of
+/// its ProgressiveGuard (Options::pPlayback). If the file changes on the
+/// server meanwhile (ProgressiveDownload::restarted()), the decks load the
+/// track again (F4b.PR3 decision 3). Upstream's analysis and the reading of
+/// the file's tags and cover wait until the download is complete
+/// (decisions 4 and 5): Crate's analysis stands in meanwhile. MP3 and every
+/// other type download whole, as before.
 ///
 /// Crate's analysis of a track (its mix profile) is applied the first time
 /// the track is taken in each run, before it is loaded. A Crate track that a
@@ -141,8 +161,24 @@ class CrateLoadCoordinator : public QObject {
                 const QString& entityUid)>
                 applyAnalysis;
         /// The players' tracks, to apply the analysis to Crate tracks loaded
-        /// some other way. Optional; not owned.
+        /// some other way, and to know which decks read a download.
+        /// Optional; not owned.
         PlayerInfo* pPlayerInfo = nullptr;
+        /// Whether tracks play while they download
+        /// (CratePreferences::progressivePlayback()). Off without it.
+        std::function<bool()> progressivePlayback;
+        /// The seconds of audio a progressive track needs before it loads
+        /// (CratePreferences::progressiveSecondsAhead()); 10 without it.
+        std::function<int()> secondsAhead;
+        /// The playback rules of the decks that read a download. Optional;
+        /// not owned.
+        playback::ProgressivePlayback* pPlayback = nullptr;
+        /// Asks upstream's analysis of a track (Library::analyzeTracks), for
+        /// a progressive track once its download is complete. Optional.
+        std::function<void(const TrackPointer& pTrack)> analyzeTrack;
+        /// Milliseconds of a steady clock, for the download rates;
+        /// QDateTime's by default.
+        std::function<qint64()> nowMs;
     };
 
     /// Options::trackIdsOfFiles for the library of `pCollection`: one
@@ -168,12 +204,20 @@ class CrateLoadCoordinator : public QObject {
     /// is in the library. Otherwise a load goes through requestLoad().
     bool loadsAtOnce(const QString& serverId, const QString& entityUid) const;
 
-    /// Loads the track into `group` once its file is in the cache; an empty
+    /// Loads the track into `group` once its file is in the cache, or once
+    /// its first seconds are there if it plays while it downloads; an empty
     /// group is the first stopped deck, as a double click loads. Replaces a
-    /// load to the same group that is still downloading.
-    void requestLoad(const CrateTrackRef& track, const QString& group, bool play);
+    /// load to the same group that is still downloading. `tags` are what a
+    /// progressive track shows until its file can be read.
+    void requestLoad(const CrateTrackRef& track,
+            const QString& group,
+            bool play,
+            const CrateTrackTags& tags = CrateTrackTags());
     /// Whether a load to `group` waits for its download.
     bool isLoadPending(const QString& group) const;
+    /// Whether a deck has, or is about to have, the file of `path` while
+    /// it downloads: its download is held and registered.
+    bool isReadWhileDownloading(const QString& path) const;
 
     /// Downloads the tracks without loading them, pinned for `pinReason`
     /// (such as "offline-set:<id>") unless it is empty.
@@ -210,6 +254,25 @@ class CrateLoadCoordinator : public QObject {
         /// Once the file is there: the number of the wait for its library
         /// track (whenInLibrary()), so that a newer load can replace it.
         quint64 wait = 0;
+        /// The file of a progressive load, which waits for its first
+        /// seconds; empty for a whole download.
+        QString progressivePath;
+    };
+
+    /// A file that decks read while it downloads, by path.
+    struct ProgressiveRead {
+        CrateTrackRef track;
+        CrateTrackTags tags;
+        std::shared_ptr<cache::ProgressiveDownload> pDownload;
+        std::shared_ptr<playback::RateMeter> pRate;
+        /// Where its audio is, once its headers are there.
+        std::optional<playback::AudioSpan> audio;
+        /// The library track, once it was taken.
+        TrackPointer pTrack;
+        /// The decks whose track it is.
+        QSet<QString> groups;
+        /// Loads into decks sent and not in the deck yet.
+        int loading = 0;
     };
 
     using LibraryTrackCallback = std::function<void(const TrackPointer& pTrack)>;
@@ -232,6 +295,33 @@ class CrateLoadCoordinator : public QObject {
     /// Loads the track of a group whose file is in the library now.
     void finishLoad(const QString& group, const PendingLoad& load, const TrackPointer& pTrack);
     void cancel(const QString& group);
+    /// Whether `track` plays while it downloads: progressive playback is on,
+    /// it is not cached and its type is read while it downloads.
+    bool playsWhileDownloading(const CrateTrackRef& track) const;
+    /// Starts the progressive load of `track` into `group`; false if the
+    /// cache has no progressive download for it.
+    bool startProgressive(const CrateTrackRef& track,
+            const CrateTrackTags& tags,
+            const QString& group,
+            bool play);
+    /// Loads what waits for `path` once its first seconds are there.
+    void checkProgressive(const QString& path);
+    bool hasFirstSeconds(ProgressiveRead& read) const;
+    void onProgressiveRestarted(const QString& path);
+    void onProgressiveCompleted(const QString& path);
+    void onProgressiveFailed(const QString& path, const crate::Error& error);
+    /// A deck took or let go of a track.
+    void onDeckTrackChanged(
+            const QString& group, const TrackPointer& pNewTrack, const TrackPointer& pOldTrack);
+    /// A load sent to a deck that did not take it.
+    void loadSettled(const QString& path);
+    /// Lets go of the download of `path` if no deck reads it and no load
+    /// waits for it.
+    void releaseIfUnused(const QString& path);
+    /// Lets go of the download of `path`: it is unregistered, and the decks
+    /// play as any.
+    void release(const QString& path);
+    qint64 nowMs() const;
     /// The library's track of a file it has; nullptr while it does not, or
     /// while the file is read for it.
     TrackPointer libraryTrackOf(const QString& path) const;
@@ -258,6 +348,13 @@ class CrateLoadCoordinator : public QObject {
     const std::function<void(const TrackPointer& pTrack)> m_readTrack;
     const std::function<void(const TrackPointer& pTrack)> m_readCover;
     const std::function<void(const TrackPointer&, const QString&, const QString&)> m_applyAnalysis;
+    const std::function<bool()> m_progressivePlayback;
+    const std::function<int()> m_secondsAhead;
+    const QPointer<playback::ProgressivePlayback> m_pPlayback;
+    const std::function<void(const TrackPointer& pTrack)> m_analyzeTrack;
+    const std::function<qint64()> m_nowMs;
+    /// Files that decks read while they download, by path.
+    QHash<QString, ProgressiveRead> m_reads;
     /// By group; "" for the first stopped deck.
     QHash<QString, PendingLoad> m_pending;
     quint64 m_lastWait = 0;

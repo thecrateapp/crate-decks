@@ -83,10 +83,20 @@ class CacheSection : public PrefsSection {
     QCheckBox* progressivePlayback() const {
         return m_pProgressive;
     }
+    /// The chips of the seconds ahead progressive playback needs, by their
+    /// number of seconds (their id).
+    QButtonGroup* secondsAhead() const {
+        return m_pSecondsAhead;
+    }
+    static constexpr std::array<int, 4> kSecondsAheadChoices{5, 10, 20, 30};
+    /// Checks the chip of `seconds`; none if no chip offers them.
+    void showSecondsAhead(int seconds);
 
   signals:
     /// The user let go of the size limit at `limitBytes`.
     void limitChosen(qint64 limitBytes);
+    /// The user picked the seconds ahead of progressive playback.
+    void secondsAheadChosen(int seconds);
 
   private:
     LevelGauge* m_pGauge;
@@ -102,6 +112,7 @@ class CacheSection : public PrefsSection {
     QCheckBox* m_pPrefetch;
     QCheckBox* m_pPrewarm;
     QCheckBox* m_pProgressive;
+    QButtonGroup* m_pSecondsAhead;
 };
 
 /// What of Crate's analysis replaces the local one (plan F4.C-PR2 and
