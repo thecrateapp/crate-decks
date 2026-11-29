@@ -56,9 +56,11 @@ CrateLoadCoordinator::CrateLoadCoordinator(Options options, QObject* parent)
           m_trackInLibrary(std::move(options.trackInLibrary)),
           m_prepareTrack(std::move(options.prepareTrack)),
           m_readTrack(std::move(options.readTrack)),
+          m_readCover(std::move(options.readCover)),
           m_applyAnalysis(std::move(options.applyAnalysis)) {
     // As many as decks load at once, usually
     m_preparePool.setMaxThreadCount(2);
+    m_coverPool.setMaxThreadCount(1);
     if (m_pCache && m_readTrack && m_prepareTrack && m_trackInLibrary) {
         connect(m_pCache.data(),
                 &cache::AudioCache::trackChanged,
@@ -170,6 +172,7 @@ CrateLoadCoordinator::~CrateLoadCoordinator() {
     }
     m_preparing.clear();
     m_preparePool.waitForDone();
+    m_coverPool.waitForDone();
     // Saved as they go
     m_unread.clear();
     m_unreadPaths.clear();
@@ -284,8 +287,8 @@ void CrateLoadCoordinator::onPrepared(const QString& path) {
     // Keeps the prepared track in the track cache until the library takes it
     TrackPointer pPrepared = preparation.pWatcher->result();
     preparation.pWatcher->deleteLater();
-    // The file's tags and cover are read: what is left is its library row,
-    // unless it is a library track read in place
+    // The file is read: what is left is its library row, unless it is a
+    // library track read in place
     TrackPointer pTrack = m_unread.take(path);
     if (pTrack) {
         if (const std::optional<cache::TrackKey> track =
@@ -301,6 +304,13 @@ void CrateLoadCoordinator::onPrepared(const QString& path) {
     }
     for (const LibraryTrackCallback& callback : preparation.callbacks) {
         callback(pTrack);
+    }
+    if (pTrack && pTrack->getId().isValid() && m_readCover) {
+        // The track is in the deck: its cover follows. Held until then, so
+        // that the track cache saves it with the cover
+        m_coverPool.start([readCover = m_readCover, pTrack] {
+            readCover(pTrack);
+        });
     }
 }
 

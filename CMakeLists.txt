@@ -5520,6 +5520,7 @@ if(CRATE)
         src/test/crate/cratelibrarysync_test.cpp
         src/test/crate/crateloadcoordinator_test.cpp
         src/test/crate/crateloadintodecks_test.cpp
+        src/test/crate/cratetrackpreparer_test.cpp
         src/test/crate/crateg3budgetslive_test.cpp
         src/test/crate/cratewritebacklive_test.cpp
         src/test/crate/smartmixcorrectionslive_test.cpp

@@ -65,6 +65,11 @@ struct CrateQueuedTrack {
 /// requestLoad(), and cachedTrack() answers nullptr for such a file while it
 /// adds it in the background.
 ///
+/// The deck does not wait for the cover either: with Options::readCover the
+/// worker reads only the tags, the track goes to the deck, and its cover is
+/// read afterwards on another worker (70-390 ms, where a file without one
+/// takes 3-7 ms, G3, 2026-11-29); the deck's cover follows the track's.
+///
 /// It never interrupts a playing deck that upstream would not interrupt: when
 /// the download ends, a deck that started playing meanwhile keeps its track
 /// unless the deck preferences allow loading into a playing deck
@@ -100,7 +105,9 @@ class CrateLoadCoordinator : public QObject {
         /// For the deck preferences.
         UserSettingsPointer pConfig;
         /// The library's track of a file in the cache:
-        /// TrackCollectionManager::getOrAddTrack() in the application.
+        /// TrackCollectionManager::getOrAddTrack() in the application, or
+        /// addFileToLibrary() with readCover, which leaves the cover of a
+        /// prepared track to it.
         std::function<TrackPointer(const QString& path)> trackOfFile;
         /// The library's tracks of files, there or not yet, in their order,
         /// adding the ones it does not have in one go; an invalid id for a
@@ -121,6 +128,11 @@ class CrateLoadCoordinator : public QObject {
         /// on a worker: readLibraryTrackFromFile() in the application.
         /// Optional, with trackInLibrary and prepareTrack.
         std::function<void(const TrackPointer& pTrack)> readTrack;
+        /// Reads the cover of a track that prepareTrack or readTrack read
+        /// without it, on a worker, once the track has gone to whoever
+        /// waited for it: readCoverFromFile() in the application. Optional,
+        /// with prepareTrack; left out when those read the cover too.
+        std::function<void(const TrackPointer& pTrack)> readCover;
         /// Applies Crate's analysis of a track to it (ProfileStore and
         /// AnalysisImporter in the application); it may finish later.
         /// Optional.
@@ -244,6 +256,7 @@ class CrateLoadCoordinator : public QObject {
     const std::function<TrackPointer(const QString& path)> m_trackInLibrary;
     const std::function<TrackPointer(const QString& path)> m_prepareTrack;
     const std::function<void(const TrackPointer& pTrack)> m_readTrack;
+    const std::function<void(const TrackPointer& pTrack)> m_readCover;
     const std::function<void(const TrackPointer&, const QString&, const QString&)> m_applyAnalysis;
     /// By group; "" for the first stopped deck.
     QHash<QString, PendingLoad> m_pending;
@@ -254,6 +267,9 @@ class CrateLoadCoordinator : public QObject {
     mutable QSet<QString> m_inLibrary;
     /// Reads files for the library: one per deck at a time.
     QThreadPool m_preparePool;
+    /// Reads their covers, one at a time, so that a load never waits for
+    /// the cover of another.
+    QThreadPool m_coverPool;
     /// Tracks whose analysis was applied in this run.
     QSet<QString> m_analysed;
     /// Library tracks of uncached files that have Crate's tags, checked in

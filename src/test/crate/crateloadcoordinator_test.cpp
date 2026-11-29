@@ -261,10 +261,27 @@ struct SlowLibrary {
     QSet<QString> inLibrary;
     QList<QThread*> addedOn;
     QStringList added;
+    /// The threads that read the covers, and the files whose cover they
+    /// read and finished reading. Guarded by `mutex`.
+    QList<QThread*> coverOn;
+    QStringList coverRead;
+    QStringList coverDone;
+    /// Whether a cover read waits for `mayFinishCover`. Set before the
+    /// coordinator starts.
+    bool holdCovers = false;
+    QSemaphore mayFinishCover;
 
     qsizetype readCount() {
         const QMutexLocker locker(&mutex);
         return read.size();
+    }
+    qsizetype coverReadCount() {
+        const QMutexLocker locker(&mutex);
+        return coverRead.size();
+    }
+    qsizetype coverDoneCount() {
+        const QMutexLocker locker(&mutex);
+        return coverDone.size();
     }
 };
 
@@ -289,6 +306,18 @@ std::unique_ptr<CrateLoadCoordinator> coordinatorReadingThrough(AudioCache* pCac
         }
         pLibrary->mayFinish.tryAcquire(1, kWaitMs);
         return Track::newTemporary(path);
+    };
+    options.readCover = [pLibrary](const TrackPointer& pTrack) {
+        {
+            const QMutexLocker locker(&pLibrary->mutex);
+            pLibrary->coverOn.append(QThread::currentThread());
+            pLibrary->coverRead.append(pTrack->getLocation());
+        }
+        if (pLibrary->holdCovers) {
+            pLibrary->mayFinishCover.tryAcquire(1, kWaitMs);
+        }
+        const QMutexLocker locker(&pLibrary->mutex);
+        pLibrary->coverDone.append(pTrack->getLocation());
     };
     options.trackOfFile = [pLibrary](const QString& path) {
         pLibrary->addedOn.append(QThread::currentThread());
@@ -378,6 +407,52 @@ TEST_F(CrateLoadCoordinatorTest, NewerLoadReplacesOneWaitingForTheRead) {
     EXPECT_EQ(kDeck1, loads[0].group);
     EXPECT_TRUE(loads[0].play);
     EXPECT_FALSE(pCoordinator->isLoadPending(kDeck1));
+}
+
+// The deck takes a new file as soon as its tags are read. Its embedded
+// cover takes 70-390 ms more for the dev stack's FLACs (G3, 2026-11-29), so
+// it is read afterwards, on a worker, once; the track shows it when it is
+// there.
+TEST_F(CrateLoadCoordinatorTest, LoadsBeforeTheCoverIsRead) {
+    const auto pLibrary = std::make_shared<SlowLibrary>();
+    pLibrary->holdCovers = true;
+    QList<Load> loads;
+    const auto pCoordinator =
+            coordinatorReadingThrough(m_pCache.get(), config(), pLibrary, &loads);
+    // Whether a cover read had finished when the track went to the deck
+    QList<qsizetype> coversDoneAtLoad;
+    QObject::connect(pCoordinator.get(),
+            &CrateLoadCoordinator::loadTrackToPlayer,
+            pCoordinator.get(),
+            [pLibrary, &coversDoneAtLoad] {
+                coversDoneAtLoad.append(pLibrary->coverDoneCount());
+            });
+
+    pCoordinator->requestLoad(trackRef(kUid1), kDeck1, false);
+    FakeReply* pReply = waitForDownload(kUid1);
+    ASSERT_NE(nullptr, pReply);
+    complete(pReply);
+    pLibrary->mayFinish.release();
+
+    ASSERT_TRUE(QTest::qWaitFor([&] { return loads.size() == 1; }, kWaitMs));
+    EXPECT_EQ(QList<qsizetype>{0}, coversDoneAtLoad);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return pLibrary->coverReadCount() == 1; }, kWaitMs));
+    {
+        const QMutexLocker locker(&pLibrary->mutex);
+        EXPECT_NE(QThread::currentThread(), pLibrary->coverOn.first());
+        EXPECT_EQ(cachedPathOf(kUid1), pLibrary->coverRead.first());
+        EXPECT_TRUE(pLibrary->coverDone.isEmpty());
+    }
+
+    pLibrary->mayFinishCover.release();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return pLibrary->coverDoneCount() == 1; }, kWaitMs));
+    // In the library now: the next load reads neither the file nor its cover
+    ASSERT_NE(nullptr, pCoordinator->cachedTrack(kServer, kUid1));
+    pCoordinator->requestLoad(trackRef(kUid1), kDeck2, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return loads.size() == 2; }, kWaitMs));
+    QTest::qWait(50);
+    EXPECT_EQ(1, pLibrary->readCount());
+    EXPECT_EQ(1, pLibrary->coverReadCount());
 }
 
 } // namespace
