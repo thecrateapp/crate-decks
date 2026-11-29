@@ -230,7 +230,7 @@ SoundSourceProviderCrateProgressive::SoundSourceProviderCrateProgressive(
 QStringList SoundSourceProviderCrateProgressive::getSupportedFileTypes() const {
     // FLAC, AAC and ALAC (M4A) and Opus read right while they download; MP3
     // does not with FFmpeg 9 and downloads whole (F0 Q17)
-    return {QStringLiteral("flac"), QStringLiteral("m4a"), QStringLiteral("opus")};
+    return cache::progressiveFileTypes();
 }
 
 mixxx::SoundSourceProviderPriority SoundSourceProviderCrateProgressive::getPriorityHint(

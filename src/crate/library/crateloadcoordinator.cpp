@@ -1,9 +1,15 @@
 #include "crate/library/crateloadcoordinator.h"
 
+#include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
+#include <QTimer>
 #include <QtConcurrentRun>
+#include <algorithm>
 
 #include "control/controlobject.h"
+#include "crate/cache/progressivedownload.h"
+#include "crate/cache/progressiveregistry.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
@@ -16,6 +22,13 @@ namespace crate::library {
 namespace {
 
 const mixxx::Logger kLogger("crate::library::CrateLoadCoordinator");
+
+/// Bytes a second of a track whose duration Crate does not know: CD audio,
+/// more than any compressed file, so that it waits rather than plays short.
+constexpr double kUnknownBytesPerSecond = 44100.0 * 2 * 2;
+/// How long a deck may take to load a track sent to it before the load is
+/// taken as refused (an empty group with no stopped deck, a failed load).
+constexpr int kLoadSettleMs = 30000;
 
 /// Whether the deck `group` plays; false for a deck that does not exist.
 bool isPlaying(const QString& group) {
@@ -57,7 +70,12 @@ CrateLoadCoordinator::CrateLoadCoordinator(Options options, QObject* parent)
           m_prepareTrack(std::move(options.prepareTrack)),
           m_readTrack(std::move(options.readTrack)),
           m_readCover(std::move(options.readCover)),
-          m_applyAnalysis(std::move(options.applyAnalysis)) {
+          m_applyAnalysis(std::move(options.applyAnalysis)),
+          m_progressivePlayback(std::move(options.progressivePlayback)),
+          m_secondsAhead(std::move(options.secondsAhead)),
+          m_pPlayback(options.pPlayback),
+          m_analyzeTrack(std::move(options.analyzeTrack)),
+          m_nowMs(std::move(options.nowMs)) {
     // As many as decks load at once, usually
     m_preparePool.setMaxThreadCount(2);
     m_coverPool.setMaxThreadCount(1);
@@ -72,8 +90,7 @@ CrateLoadCoordinator::CrateLoadCoordinator(Options options, QObject* parent)
                 &PlayerInfo::trackChanged,
                 this,
                 [this](const QString& group, TrackPointer pNewTrack, TrackPointer pOldTrack) {
-                    Q_UNUSED(group);
-                    Q_UNUSED(pOldTrack);
+                    onDeckTrackChanged(group, pNewTrack, pOldTrack);
                     onPlayerTrackChanged(pNewTrack);
                 });
     }
@@ -160,6 +177,11 @@ CrateLoadCoordinator::~CrateLoadCoordinator() {
         if (it->pTicket) {
             it->pTicket->cancel();
         }
+    }
+    m_pending.clear();
+    const QStringList reads = m_reads.keys();
+    for (const QString& path : reads) {
+        release(path);
     }
     // A file read for the library still goes into it: the track cache cannot
     // save a track that is in no library
@@ -305,9 +327,12 @@ void CrateLoadCoordinator::onPrepared(const QString& path) {
     for (const LibraryTrackCallback& callback : preparation.callbacks) {
         callback(pTrack);
     }
-    if (pTrack && pTrack->getId().isValid() && m_readCover) {
+    if (pTrack && pTrack->getId().isValid() && m_readCover &&
+            !cache::ProgressiveRegistry::instance().isDownloading(path)) {
         // The track is in the deck: its cover follows. Held until then, so
-        // that the track cache saves it with the cover
+        // that the track cache saves it with the cover. A file still
+        // downloading has its cover read once it is complete (F4b.PR3
+        // decision 5)
         m_coverPool.start([readCover = m_readCover, pTrack] {
             readCover(pTrack);
         });
@@ -389,10 +414,15 @@ void CrateLoadCoordinator::analyseOnce(
     }
 }
 
-void CrateLoadCoordinator::requestLoad(
-        const CrateTrackRef& track, const QString& group, bool play) {
+void CrateLoadCoordinator::requestLoad(const CrateTrackRef& track,
+        const QString& group,
+        bool play,
+        const CrateTrackTags& tags) {
     cancel(group);
     if (!m_pCache) {
+        return;
+    }
+    if (playsWhileDownloading(track) && startProgressive(track, tags, group, play)) {
         return;
     }
     PendingLoad load;
@@ -469,14 +499,363 @@ void CrateLoadCoordinator::cancel(const QString& group) {
         return;
     }
     const QPointer<cache::CacheTicket> pTicket = it->pTicket;
+    const QString progressivePath = it->progressivePath;
     m_pending.erase(it);
     if (pTicket) {
         pTicket->cancel();
+    }
+    if (!progressivePath.isEmpty()) {
+        releaseIfUnused(progressivePath);
     }
 }
 
 bool CrateLoadCoordinator::isLoadPending(const QString& group) const {
     return m_pending.contains(group);
+}
+
+bool CrateLoadCoordinator::isReadWhileDownloading(const QString& path) const {
+    return m_reads.contains(path);
+}
+
+qint64 CrateLoadCoordinator::nowMs() const {
+    return m_nowMs ? m_nowMs() : QDateTime::currentMSecsSinceEpoch();
+}
+
+bool CrateLoadCoordinator::playsWhileDownloading(const CrateTrackRef& track) const {
+    if (!m_progressivePlayback || !m_progressivePlayback() || !m_pCache ||
+            m_pCache->cachedPath(track.serverId, track.entityUid)) {
+        return false;
+    }
+    const std::optional<QString> path =
+            m_pCache->filePathFor(track.serverId, track.entityUid, track.hints.format);
+    return path && cache::progressiveFileTypes().contains(QFileInfo(*path).suffix().toLower());
+}
+
+bool CrateLoadCoordinator::startProgressive(const CrateTrackRef& track,
+        const CrateTrackTags& tags,
+        const QString& group,
+        bool play) {
+    std::shared_ptr<cache::ProgressiveDownload> pDownload =
+            m_pCache->ensureProgressive(track.serverId, track.entityUid, track.hints);
+    if (!pDownload) {
+        return false;
+    }
+    const QString path = pDownload->path();
+    auto it = m_reads.find(path);
+    if (it == m_reads.end() || it->pDownload != pDownload) {
+        if (it != m_reads.end()) {
+            // Another download of the file, after the last one went
+            release(path);
+        }
+        ProgressiveRead read;
+        read.track = track;
+        read.tags = tags;
+        read.pDownload = pDownload;
+        read.pRate = std::make_shared<playback::RateMeter>();
+        read.pRate->sample(nowMs(), pDownload->downloadedRanges().coveredBytes());
+        it = m_reads.insert(path, read);
+        cache::ProgressiveRegistry::instance().add(path, pDownload);
+        cache::ProgressiveDownload* const pRaw = pDownload.get();
+        connect(pRaw,
+                &cache::ProgressiveDownload::progress,
+                this,
+                [this, path, pRaw](qint64 bytesDownloaded, qint64 byteLength) {
+                    Q_UNUSED(byteLength);
+                    const auto found = m_reads.find(path);
+                    if (found == m_reads.end() || found->pDownload.get() != pRaw) {
+                        return;
+                    }
+                    found->pRate->sample(nowMs(), bytesDownloaded);
+                    checkProgressive(path);
+                });
+        connect(pRaw, &cache::ProgressiveDownload::restarted, this, [this, path, pRaw] {
+            if (m_reads.value(path).pDownload.get() == pRaw) {
+                onProgressiveRestarted(path);
+            }
+        });
+        connect(pRaw, &cache::ProgressiveDownload::completed, this, [this, path, pRaw] {
+            if (m_reads.value(path).pDownload.get() == pRaw) {
+                onProgressiveCompleted(path);
+            }
+        });
+        connect(pRaw,
+                &cache::ProgressiveDownload::failed,
+                this,
+                [this, path, pRaw](const crate::Error& error) {
+                    if (m_reads.value(path).pDownload.get() == pRaw) {
+                        onProgressiveFailed(path, error);
+                    }
+                });
+        kLogger.info() << "Playing" << track.entityUid << "while it downloads";
+    } else if (it->tags.title.isEmpty()) {
+        it->tags = tags;
+    }
+    PendingLoad load;
+    load.track = track;
+    load.play = play;
+    load.progressivePath = path;
+    m_pending.insert(group, load);
+    checkProgressive(path);
+    return true;
+}
+
+bool CrateLoadCoordinator::hasFirstSeconds(ProgressiveRead& read) const {
+    const cache::ProgressiveDownload& download = *read.pDownload;
+    if (download.state() == cache::ProgressiveDownload::State::Complete) {
+        return true;
+    }
+    const qint64 size = download.byteLength();
+    if (size <= 0) {
+        return false;
+    }
+    const qint64 head = std::min(size, m_pCache->progressiveHeadBytes());
+    const qint64 tail = std::min(size, m_pCache->progressiveTailBytes());
+    if (!download.contains(0, head) || !download.contains(size - tail, tail)) {
+        return false;
+    }
+    if (!read.audio) {
+        const QString path = download.path();
+        read.audio = playback::findAudioSpan(QFileInfo(path).suffix(),
+                size,
+                [&download, &path](qint64 offset, qint64 length) -> std::optional<QByteArray> {
+                    if (!download.contains(offset, length)) {
+                        return std::nullopt;
+                    }
+                    // A few bytes of the head, on the main thread
+                    QFile file(path);
+                    if (!file.open(QIODevice::ReadOnly) || !file.seek(offset)) {
+                        return std::nullopt;
+                    }
+                    QByteArray bytes = file.read(length);
+                    if (bytes.size() != length) {
+                        return std::nullopt;
+                    }
+                    return bytes;
+                });
+        if (!read.audio) {
+            return false;
+        }
+    }
+    const playback::AudioSpan& audio = *read.audio;
+    const double bytesPerSecond = read.tags.durationMs && *read.tags.durationMs > 0
+            ? static_cast<double>(audio.length()) * 1000.0 /
+                    static_cast<double>(*read.tags.durationMs)
+            : kUnknownBytesPerSecond;
+    const int seconds = m_secondsAhead ? m_secondsAhead() : 10;
+    const qint64 lead = std::min<qint64>(
+            audio.length(), static_cast<qint64>(std::ceil(seconds * bytesPerSecond)));
+    return download.contains(audio.start, lead);
+}
+
+void CrateLoadCoordinator::checkProgressive(const QString& path) {
+    const auto readIt = m_reads.find(path);
+    if (readIt == m_reads.end()) {
+        return;
+    }
+    QStringList ready;
+    for (auto it = m_pending.cbegin(); it != m_pending.cend(); ++it) {
+        if (it->progressivePath == path && it->wait == 0) {
+            ready.append(it.key());
+        }
+    }
+    if (ready.isEmpty() || !hasFirstSeconds(readIt.value())) {
+        return;
+    }
+    for (const QString& group : std::as_const(ready)) {
+        const auto pending = m_pending.find(group);
+        const quint64 wait = ++m_lastWait;
+        pending->wait = wait;
+        // Counted as loading from now on: the file stays registered while
+        // the library takes it and the deck opens it
+        ++m_reads[path].loading;
+        whenInLibrary(path, [this, group, wait, path](const TrackPointer& pTrack) {
+            const auto waiting = m_pending.constFind(group);
+            if (waiting == m_pending.cend() || waiting->wait != wait) {
+                loadSettled(path);
+                return;
+            }
+            const PendingLoad load = waiting.value();
+            m_pending.remove(group);
+            const auto read = m_reads.find(path);
+            if (read != m_reads.end() && pTrack) {
+                // What the file cannot tell while it downloads
+                fillInTags(pTrack.get(), read->tags);
+                read->pTrack = pTrack;
+            }
+            if (!pTrack || (!group.isEmpty() && !mayLoadInto(group, m_pConfig))) {
+                finishLoad(group, load, pTrack);
+                loadSettled(path);
+                return;
+            }
+            finishLoad(group, load, pTrack);
+            // Taken as refused if no deck has it in a while
+            QTimer::singleShot(kLoadSettleMs, this, [this, path, pTrack] {
+                const auto stillRead = m_reads.find(path);
+                if (stillRead != m_reads.end() && stillRead->pTrack == pTrack &&
+                        stillRead->loading > 0 && stillRead->groups.isEmpty()) {
+                    loadSettled(path);
+                }
+            });
+        });
+    }
+}
+
+void CrateLoadCoordinator::loadSettled(const QString& path) {
+    const auto it = m_reads.find(path);
+    if (it == m_reads.end()) {
+        return;
+    }
+    it->loading = std::max(0, it->loading - 1);
+    releaseIfUnused(path);
+}
+
+void CrateLoadCoordinator::onDeckTrackChanged(
+        const QString& group, const TrackPointer& pNewTrack, const TrackPointer& pOldTrack) {
+    if (pOldTrack) {
+        const QString oldPath = pOldTrack->getLocation();
+        const auto it = m_reads.find(oldPath);
+        if (it != m_reads.end() && it->groups.remove(group)) {
+            if (m_pPlayback) {
+                m_pPlayback->detach(group);
+            }
+            releaseIfUnused(oldPath);
+        }
+    }
+    if (!pNewTrack) {
+        return;
+    }
+    const QString path = pNewTrack->getLocation();
+    const auto it = m_reads.find(path);
+    if (it == m_reads.end()) {
+        return;
+    }
+    if (!it->groups.contains(group)) {
+        it->groups.insert(group);
+        it->loading = std::max(0, it->loading - 1);
+    }
+    if (m_pPlayback && it->audio &&
+            it->pDownload->state() != cache::ProgressiveDownload::State::Complete) {
+        m_pPlayback->attach(group,
+                playback::WatchedDownload::of(
+                        it->pDownload, *it->audio, it->pRate));
+    }
+}
+
+void CrateLoadCoordinator::onProgressiveRestarted(const QString& path) {
+    const auto it = m_reads.find(path);
+    if (it == m_reads.end()) {
+        return;
+    }
+    // What was downloaded is of another file: its audio and rate too
+    it->audio.reset();
+    it->pRate->reset();
+    const TrackPointer pTrack = it->pTrack;
+    const QStringList groups(it->groups.cbegin(), it->groups.cend());
+    if (!pTrack || groups.isEmpty()) {
+        return;
+    }
+    // The decks read the old file: they load the new one (F4b.PR3
+    // decision 3), which plays once its first seconds are there
+    kLogger.info() << "The file of" << it->track.entityUid
+                   << "changed on the server: loading it again into" << groups;
+    for (const QString& group : groups) {
+        if (m_pPlayback) {
+            m_pPlayback->detach(group);
+        }
+        PendingLoad load;
+        load.track = it->track;
+        load.progressivePath = path;
+        m_pending.insert(group, load);
+    }
+    checkProgressive(path);
+}
+
+void CrateLoadCoordinator::onProgressiveCompleted(const QString& path) {
+    const auto it = m_reads.find(path);
+    if (it == m_reads.end()) {
+        return;
+    }
+    // Loads that wait for it go on as for any cached file
+    checkProgressive(path);
+    const TrackPointer pTrack = it->pTrack;
+    const bool inDeck = !it->groups.isEmpty();
+    kLogger.info() << "The download of" << it->track.entityUid << "is complete";
+    release(path);
+    if (!pTrack || !pTrack->getId().isValid()) {
+        return;
+    }
+    // The file is whole: its tags and cover are read now (F4b.PR3
+    // decision 5), and upstream analyses it (decision 4)
+    if (m_readTrack && !pTrack->getSourceSynchronizedAt().isValid()) {
+        m_preparePool.start([read = m_readTrack, readCover = m_readCover, pTrack] {
+            read(pTrack);
+            if (readCover) {
+                readCover(pTrack);
+            }
+        });
+    } else if (m_readCover) {
+        m_coverPool.start([readCover = m_readCover, pTrack] {
+            readCover(pTrack);
+        });
+    }
+    if (inDeck && m_analyzeTrack) {
+        m_analyzeTrack(pTrack);
+    }
+}
+
+void CrateLoadCoordinator::onProgressiveFailed(const QString& path, const crate::Error& error) {
+    const auto it = m_reads.find(path);
+    if (it == m_reads.end()) {
+        return;
+    }
+    const CrateTrackRef track = it->track;
+    kLogger.warning() << "The download of" << track.entityUid
+                      << "failed while it played:" << error.message;
+    // The loads that wait for it fail
+    QStringList waiting;
+    for (auto pending = m_pending.cbegin(); pending != m_pending.cend(); ++pending) {
+        if (pending->progressivePath == path) {
+            waiting.append(pending.key());
+        }
+    }
+    for (const QString& group : std::as_const(waiting)) {
+        m_pending.remove(group);
+    }
+    release(path);
+    if (!waiting.isEmpty()) {
+        emit loadFailed(track.serverId, track.entityUid, error);
+    }
+}
+
+void CrateLoadCoordinator::releaseIfUnused(const QString& path) {
+    const auto it = m_reads.find(path);
+    if (it == m_reads.end() || !it->groups.isEmpty() || it->loading > 0) {
+        return;
+    }
+    for (auto pending = m_pending.cbegin(); pending != m_pending.cend(); ++pending) {
+        if (pending->progressivePath == path) {
+            return;
+        }
+    }
+    release(path);
+}
+
+void CrateLoadCoordinator::release(const QString& path) {
+    const auto it = m_reads.find(path);
+    if (it == m_reads.end()) {
+        return;
+    }
+    const ProgressiveRead read = it.value();
+    m_reads.erase(it);
+    if (m_pPlayback) {
+        for (const QString& group : read.groups) {
+            m_pPlayback->detach(group);
+        }
+    }
+    cache::ProgressiveRegistry::instance().remove(path, read.pDownload.get());
+    disconnect(read.pDownload.get(), nullptr, this, nullptr);
+    // The download pauses once its last handle goes, unless a ticket waits
+    // for it
 }
 
 void CrateLoadCoordinator::download(const QList<CrateTrackRef>& tracks,

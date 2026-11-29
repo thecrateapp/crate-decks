@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QMutex>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <memory>
 
@@ -47,6 +48,10 @@ class ProgressiveRegistry {
     mutable QMutex m_mutex;
     QHash<QString, std::weak_ptr<ProgressiveDownload>> m_downloads;
 };
+
+/// The file types that are read while they download: FLAC, AAC and ALAC
+/// (M4A) and Opus. MP3 downloads whole (plan F4b, F0 Q17).
+QStringList progressiveFileTypes();
 
 /// The abort flag of the thread that reads progressive files, for as long
 /// as it lives (plan F4b.PR2): a read that waits for bytes stops when it
