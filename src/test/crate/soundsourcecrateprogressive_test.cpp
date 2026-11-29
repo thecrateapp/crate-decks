@@ -61,6 +61,10 @@ const Format kOpus{".opus", "track.opus", kHead};
 
 class SoundSourceCrateProgressiveTest : public MixxxTest, public SoundSourceProviderRegistration {
   protected:
+    void SetUp() override {
+        // A test before may have quit an application (CoreServices)
+        crate::cache::resetReadersAbortedForTest();
+    }
     void TearDown() override {
         crate::cache::resetReadersAbortedForTest();
     }

@@ -25,6 +25,10 @@ std::shared_ptr<ProgressiveDownload> makeDownload(const QString& path) {
 
 class ProgressiveRegistryTest : public testing::Test {
   protected:
+    void SetUp() override {
+        // A test before may have quit an application (CoreServices)
+        crate::cache::resetReadersAbortedForTest();
+    }
     void TearDown() override {
         crate::cache::resetReadersAbortedForTest();
     }

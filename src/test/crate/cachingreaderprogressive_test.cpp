@@ -136,6 +136,8 @@ class Deck {
 class CachingReaderProgressiveTest : public MixxxTest, public SoundSourceProviderRegistration {
   protected:
     void SetUp() override {
+        // A test before may have quit an application (CoreServices)
+        crate::cache::resetReadersAbortedForTest();
         m_scheduler.start(QThread::HighPriority);
     }
     void TearDown() override {
