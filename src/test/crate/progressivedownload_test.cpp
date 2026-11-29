@@ -51,6 +51,7 @@ constexpr qint64 kGiB = AudioCache::kGiB;
 const QString kServer = QStringLiteral("srv-1");
 const QString kUid1 = QStringLiteral("0f6b3d9e-5a1c-4e2b-8d7f-1a2b3c4d5e61");
 const QString kUid2 = QStringLiteral("1a2b3c4d-5a1c-4e2b-8d7f-1a2b3c4d5e62");
+const QString kUid3 = QStringLiteral("2b3c4d5e-5a1c-4e2b-8d7f-1a2b3c4d5e63");
 const QByteArray kEtag1 = QByteArrayLiteral("\"e1\"");
 const QByteArray kEtag2 = QByteArrayLiteral("\"e2\"");
 constexpr int kWaitMs = 5000;
@@ -307,6 +308,7 @@ class ProgressiveDownloadTest : public testing::Test {
         options.nowMs = [] { return qint64{1000}; };
         options.progressiveHeadBytes = kSmallPart;
         options.progressiveTailBytes = kSmallPart;
+        options.progressiveNearBytes = 150;
         auto pCache = std::make_unique<AudioCache>(std::move(options));
         EXPECT_TRUE(QTest::qWaitFor([&] { return pCache->isLoaded(); }, kWaitMs));
         return pCache;
@@ -334,6 +336,34 @@ class ProgressiveDownloadTest : public testing::Test {
         hints.format = QStringLiteral("flac");
         hints.byteLength = byteLength;
         return hints;
+    }
+
+    /// The last request for the stream of `uid`; -1 if none.
+    int lastRequestOf(const QString& uid) const {
+        for (int index = static_cast<int>(m_network.sent.size()) - 1; index >= 0; --index) {
+            if (m_network.sent[index].request.url().path().contains(uid)) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    /// Waits for a request for the stream of `uid` after request `after`,
+    /// and returns its index; -1 if none comes.
+    int waitForRequestOf(const QString& uid, int after = -1) {
+        int index = -1;
+        const bool sent = QTest::qWaitFor(
+                [&] {
+                    index = lastRequestOf(uid);
+                    return index > after;
+                },
+                kWaitMs);
+        m_server.watch();
+        return sent ? index : -1;
+    }
+
+    int openStreams() const {
+        return static_cast<int>(m_network.openReplies().size());
     }
 
     QTemporaryDir m_dir;
@@ -789,6 +819,10 @@ TEST_F(ProgressiveDownloadTest, NeverEvictsAnInFlightProgressiveFile) {
     ASSERT_TRUE(waitForRequests(2));
     m_server.serve(0);
     ASSERT_TRUE(waitForDownloaded(*pDownload, 0, kSmallPart));
+    // The tail too: the progressive download's second connection is free
+    // then, for the other track
+    m_server.serve(1);
+    ASSERT_TRUE(waitForDownloaded(*pDownload, kSize - kSmallPart, kSmallPart));
 
     // Another track over the limit, a lower limit and "Clear cache"
     CacheTicket* const pOther = pCache->ensure(
@@ -821,6 +855,110 @@ TEST_F(ProgressiveDownloadTest, NeverEvictsAnInFlightProgressiveFile) {
     EXPECT_TRUE(QFileInfo::exists(finalPath(kUid1)));
     EXPECT_EQ(ProgressiveDownload::State::Active, pDownload->state());
     EXPECT_TRUE(pDownload->contains(0, kSmallPart));
+}
+
+// Plan F4b, decision 4a: the cap of a server counts stream connections, so
+// that the server never sees more than two of ours at once.
+TEST_F(ProgressiveDownloadTest, NeverOpensMoreThanTwoStreamsPerServer) {
+    const auto pCache = makeCache();
+    CacheTicket* const pAutoDj =
+            pCache->ensure(kServer, kUid2, Priority::AutoDj, flacHints(kSize));
+    QSignalSpy autoDjReady(pAutoDj, &CacheTicket::ready);
+    const int autoDj = waitForRequestOf(kUid2);
+    ASSERT_EQ(0, autoDj);
+    m_server.answer(autoDj);
+    m_server.send(autoDj, 100);
+
+    // One connection is left: the head, and the tail only after it
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+    QSignalSpy completed(pDownload.get(), &ProgressiveDownload::completed);
+    ASSERT_TRUE(waitForRequests(2));
+    EXPECT_EQ(QByteArrayLiteral("bytes=0-99"), m_server.rangeOf(1));
+    EXPECT_TRUE(staysAt(2));
+    // A third track waits for a connection
+    CacheTicket* const pOffline =
+            pCache->ensure(kServer, kUid3, Priority::OfflineSet, flacHints(kSize));
+    QSignalSpy offlineReady(pOffline, &CacheTicket::ready);
+    EXPECT_TRUE(staysAt(2));
+    EXPECT_EQ(TrackState::Kind::Queued, pCache->trackState(kServer, kUid3).kind);
+
+    m_server.serve(1);
+    ASSERT_TRUE(waitForRequests(3));
+    EXPECT_EQ(QByteArrayLiteral("bytes=900-999"), m_server.rangeOf(2));
+    EXPECT_TRUE(staysAt(3));
+    m_server.serve(2);
+    ASSERT_TRUE(waitForRequests(4));
+    EXPECT_EQ(QByteArrayLiteral("bytes=100-899"), m_server.rangeOf(3));
+    EXPECT_TRUE(staysAt(4));
+    EXPECT_EQ(2, openStreams());
+
+    // Auto DJ's download ends: its connection goes to the third track
+    m_server.send(autoDj);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !autoDjReady.isEmpty(); }, kWaitMs));
+    const int offline = waitForRequestOf(kUid3);
+    ASSERT_EQ(4, offline);
+    EXPECT_TRUE(staysAt(5));
+    m_server.serve(3);
+    m_server.serve(offline);
+
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !completed.isEmpty(); }, kWaitMs));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !offlineReady.isEmpty(); }, kWaitMs));
+    EXPECT_TRUE(bytesOf(finalPath(kUid1), 0, kSize) == m_server.content);
+    EXPECT_EQ(5, m_network.sent.size());
+    EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
+// Plan F4b, decision 4a: with no connection free, a seek moves the only one
+// a progressive download has; with one free, it takes a second.
+TEST_F(ProgressiveDownloadTest, PrioritizeReusesTheOnlyConnectionWhenNoSlotIsFree) {
+    const auto pCache = makeCache();
+    CacheTicket* const pAutoDj =
+            pCache->ensure(kServer, kUid2, Priority::AutoDj, flacHints(kSize));
+    QSignalSpy autoDjReady(pAutoDj, &CacheTicket::ready);
+    const int autoDj = waitForRequestOf(kUid2);
+    ASSERT_EQ(0, autoDj);
+    m_server.answer(autoDj);
+
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+    QSignalSpy completed(pDownload.get(), &ProgressiveDownload::completed);
+    ASSERT_TRUE(waitForRequests(2));
+    m_server.serve(1);
+    ASSERT_TRUE(waitForRequests(3));
+    m_server.serve(2);
+    ASSERT_TRUE(waitForRequests(4));
+    ASSERT_EQ(QByteArrayLiteral("bytes=100-899"), m_server.rangeOf(3));
+    m_server.answer(3);
+    m_server.send(3, 50);
+    ASSERT_TRUE(waitForDownloaded(*pDownload, 100, 50));
+
+    pDownload->prioritize(600);
+
+    // The request is cut and opened again at the seek
+    ASSERT_TRUE(waitForRequests(5));
+    EXPECT_TRUE(m_server.wasAborted(3));
+    EXPECT_EQ(QByteArrayLiteral("bytes=600-899"), m_server.rangeOf(4));
+    EXPECT_EQ(kEtag1, m_server.ifRangeOf(4));
+    EXPECT_TRUE(staysAt(5));
+    EXPECT_EQ(2, openStreams());
+
+    // Auto DJ's connection frees: the part before the seek gets it, and
+    // the seek's goes on
+    m_server.serve(autoDj);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !autoDjReady.isEmpty(); }, kWaitMs));
+    ASSERT_TRUE(waitForRequests(6));
+    EXPECT_EQ(QByteArrayLiteral("bytes=150-599"), m_server.rangeOf(5));
+    EXPECT_FALSE(m_server.wasAborted(4));
+    m_server.serve(4);
+    m_server.serve(5);
+
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !completed.isEmpty(); }, kWaitMs));
+    EXPECT_TRUE(bytesOf(finalPath(kUid1), 0, kSize) == m_server.content);
+    EXPECT_EQ(6, m_network.sent.size());
+    EXPECT_EQ(2, m_network.maxOpenReplies);
 }
 
 } // namespace

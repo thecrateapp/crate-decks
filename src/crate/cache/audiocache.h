@@ -174,8 +174,13 @@ class CacheTicket : public QObject {
 /// Authorization header, into `<cache>/<server_id>/<uid[0:2]>/<uid>.<ext>`
 /// (cachepaths.h):
 /// - Downloads wait in a queue by Priority, then by order of arrival; each
-///   server has at most Options::maxDownloadsPerServer at the same time.
-///   Asking again for a track that is on its way shares its download.
+///   server sees at most Options::maxDownloadsPerServer stream connections
+///   of ours at the same time (plan F4b, decision 4a). A full download
+///   takes one; a progressive download one, and a second only while it is
+///   free: a waiting download of Auto DJ or a deck takes it back, and so
+///   does, unless the progressive download serves a deck, any waiting
+///   download. Asking again for a track that is on its way shares its
+///   download.
 /// - The body goes to `<path>.part`, then a length check against
 ///   Content-Length (or `byte_length`), then an atomic rename. A download
 ///   that stops leaves its part file, and the next one resumes it with
@@ -234,6 +239,9 @@ class AudioCache : public QObject {
         /// The head and the tail a progressive download fetches first.
         qint64 progressiveHeadBytes = ProgressiveDownload::kHeadBytes;
         qint64 progressiveTailBytes = ProgressiveDownload::kTailBytes;
+        /// How close ahead of a progressive download's connection a seek is
+        /// served by it (ProgressiveDownload::Options::nearBytes).
+        qint64 progressiveNearBytes = ProgressiveDownload::kNearBytes;
     };
 
     /// `<the app's cache location>/crate-audio`, e.g.
@@ -362,8 +370,24 @@ class AudioCache : public QObject {
 
     void resolve(CacheTicket* pTicket);
     void detach(CacheTicket* pTicket);
+    /// Starts what may start, by priority, within the cap of each server.
     void pump();
-    int activeDownloads(const QString& serverId) const;
+    void pumpServer(const QString& serverId);
+    /// pump() once the current event is handled.
+    void schedulePump();
+    /// The stream connections the downloads under way of a server hold: one
+    /// each, or what a progressive download was granted.
+    int connectionsOf(const QString& serverId) const;
+    /// Whether the progressive download may open one more connection
+    /// (ProgressiveDownload::Options::acquireConnection).
+    bool grantConnection(const DownloadPtr& pDownload) const;
+    /// Takes a second connection back from a progressive download of the
+    /// server, for a download of Auto DJ or a deck. Returns whether one was.
+    bool reclaimConnection(const QString& serverId);
+    /// Offers the free connections of the server to its progressive
+    /// downloads.
+    void offerConnections(const QString& serverId);
+    bool isListed(const DownloadPtr& pDownload) const;
     void start(const DownloadPtr& pDownload);
     /// Makes the download a progressive one that writes `relativePath`.
     void makeProgressive(const DownloadPtr& pDownload, const QString& relativePath);
@@ -429,6 +453,7 @@ class AudioCache : public QObject {
     /// also for a track the cache does not have.
     QHash<Key, QStringList> m_sessionPins;
     quint64 m_nextDownloadId = 1;
+    bool m_pumpScheduled = false;
 };
 
 } // namespace crate::cache

@@ -55,7 +55,9 @@ class CancelToken {
 ///    prioritize() (0 at first), then what is left before it.
 /// prioritize() moves the read head for a seek: a part that is not there
 /// and not on its way gets the next connection, or the one that serves
-/// another part. At most Options::maxConnections requests are under way.
+/// another part. At most connectionLimit() requests are under way: every
+/// one of Options::maxConnections, unless Options::acquireConnection grants
+/// them one by one (AudioCache's cap per server, plan F4b decision 4a).
 ///
 /// The ETag of the first answer is the file's: an answer with another one,
 /// or a whole file instead of a range (If-Range did not match), means the
@@ -70,6 +72,7 @@ class ProgressiveDownload : public QObject {
   public:
     static constexpr qint64 kHeadBytes = 256 * 1024;
     static constexpr qint64 kTailBytes = 1024 * 1024;
+    static constexpr qint64 kNearBytes = 512 * 1024;
 
     struct Options {
         /// The file it writes: its final path in the cache (D4).
@@ -87,12 +90,18 @@ class ProgressiveDownload : public QObject {
         int maxConnections = 2;
         /// A part this close ahead of a connection is served by it: a seek
         /// there needs no request of its own.
-        qint64 nearBytes = 512 * 1024;
+        qint64 nearBytes = kNearBytes;
         /// How often rangesChanged() is sent while new parts are written.
         int persistIntervalMs = 2000;
         /// Requests in a row that may break off or fail before anything
         /// of them arrives, the first included.
         int maxAttempts = 3;
+        /// If set, the download starts with one connection and asks this
+        /// before it opens each one more, up to maxConnections: true grants
+        /// it. A connection it no longer needs goes back at once
+        /// (connectionReleased()). Called on the thread of this object; it
+        /// must not call back into it.
+        std::function<bool()> acquireConnection;
     };
 
     /// What a download resumes from: the parts that its file already has,
@@ -150,8 +159,22 @@ class ProgressiveDownload : public QObject {
     void fail(const crate::Error& error);
 
     /// Moves the read head to `offset`, for a seek: from there on, the
-    /// download goes on from it. Never waits; any thread.
+    /// download goes on from it. Never waits; any thread. Without a
+    /// connection to spare, it moves the one farthest from the read head.
     void prioritize(qint64 offset);
+
+    /// How many requests may be under way at once. Main thread only.
+    int connectionLimit() const {
+        return m_connectionLimit;
+    }
+    /// Lowers (or raises) connectionLimit(), within [1, maxConnections]:
+    /// the requests beyond it stop, the one farthest from the read head
+    /// first, and their parts are fetched again later. Main thread only.
+    void setConnectionLimit(int limit);
+    /// A connection may be free: the download asks for it
+    /// (Options::acquireConnection) if it has a part to fetch. Main thread
+    /// only.
+    void offerConnection();
 
     /// Blocks until all of [offset, offset + length) is in the file, the
     /// token is cancelled or the download fails: never with a part of it.
@@ -191,6 +214,9 @@ class ProgressiveDownload : public QObject {
     void failed(const crate::Error& error);
     /// Sent by AudioCache when the last handle it gave out goes.
     void unused();
+    /// connectionLimit() went down by itself: with Options::acquireConnection,
+    /// a connection it no longer needs is free for others.
+    void connectionReleased();
 
   private:
     struct Shared;
@@ -214,6 +240,9 @@ class ProgressiveDownload : public QObject {
     /// A connection to drop for a part at the read head, when all are busy:
     /// the one farthest from it, but never the head's or the tail's.
     ConnectionPtr connectionToReplace(qint64 offset) const;
+    /// Whether one more connection may open: below the limit, or granted
+    /// by Options::acquireConnection, which raises it.
+    bool mayOpenConnection();
     void open(const ByteRange& range, Purpose purpose, bool suffix);
     void onHeaders(const ConnectionPtr& pConnection);
     void onBody(const ConnectionPtr& pConnection, const QByteArray& chunk);
@@ -237,6 +266,7 @@ class ProgressiveDownload : public QObject {
     /// What has arrived and was handed to the writer, here.
     RangeMap m_received;
     qint64 m_readHead = 0;
+    int m_connectionLimit = 1;
     /// Requests in a row that failed before anything of them arrived.
     int m_failures = 0;
     bool m_finalizing = false;
