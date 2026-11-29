@@ -1,13 +1,17 @@
 #include <gtest/gtest.h>
 
 #include <QDir>
+#include <QDomDocument>
 #include <QImage>
 #include <QPainter>
 
+#include "control/controlobject.h"
 #include "crate/ui/skin/crateskin.h"
 #include "crate/ui/skin/mixerstyle.h"
 #include "preferences/configobject.h"
+#include "skin/legacy/skincontext.h"
 #include "test/mixxxtest.h"
+#include "widget/wslidercomposed.h"
 
 namespace {
 
@@ -153,6 +157,28 @@ TEST_F(CrateSkinMixerTest, MeterTurnsToWarningAboveItsLevel) {
     EXPECT_TRUE(near(image.pixel(1, levelTop), deck));
     EXPECT_TRUE(near(image.pixel(1, levelTop - 1), track));
     EXPECT_TRUE(near(image.pixel(1, size.height() - qRound(scale * 0.5)), deck));
+}
+
+// The skin's level meters and 1 px lanes are SliderComposed widgets without
+// a <Handle>: MeterPainter paints them. Setting one up must not ask for a
+// handle pixmap, which aborted every skin load with DEBUG_ASSERT on.
+TEST_F(CrateSkinMixerTest, SliderWithoutHandleSetsUpAsAMeter) {
+    QDomDocument document;
+    ASSERT_TRUE(document.setContent(QStringLiteral(
+            "<SliderComposed><Horizontal>true</Horizontal></SliderComposed>")));
+    const SkinContext context(config(), QStringLiteral("test"));
+    // Every WWidget reads it; the app creates it in its controllers
+    ControlObject touchShift(ConfigKey(
+            QStringLiteral("[Controls]"), QStringLiteral("touch_shift")));
+    WSliderComposed slider;
+    slider.setup(document.documentElement(), context);
+    slider.resize(40, 1);
+
+    // No handle to draw: the widget paints only what MeterPainter adds
+    QImage image(slider.size(), QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    slider.render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
+    EXPECT_EQ(qAlpha(image.pixel(20, 0)), 0);
 }
 
 } // namespace

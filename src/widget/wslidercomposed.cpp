@@ -72,13 +72,21 @@ void WSliderComposed::setup(const QDomNode& node, const SkinContext& context) {
     m_handler.setSliderLength(m_dSliderLength);
 
     QDomElement handle = context.selectElement(node, "Handle");
-    PixmapSource sourceHandle = context.getPixmapSource(handle);
-    // The implicit default in <1.12.0 was FIXED so we keep it for backwards
-    // compatibility.
-    setHandlePixmap(
-            sourceHandle,
-            context.selectScaleMode(handle, Paintable::DrawMode::Fixed),
-            scaleFactor);
+    if (!handle.isNull()) {
+        PixmapSource sourceHandle = context.getPixmapSource(handle);
+        // The implicit default in <1.12.0 was FIXED so we keep it for backwards
+        // compatibility.
+        setHandlePixmap(
+                sourceHandle,
+                context.selectScaleMode(handle, Paintable::DrawMode::Fixed),
+                scaleFactor);
+    } else {
+        // Like <Slider>, <Handle> is optional: a slider without one draws no
+        // handle (a level meter painted by its owner, for example).
+        m_handler.setHorizontal(m_bHorizontal);
+        m_dHandleLength = 0.0;
+        m_handler.setHandleLength(m_dHandleLength);
+    }
 
     // Set up the level bar.
     QColor barColor = context.selectColor(node, "BarColor");
