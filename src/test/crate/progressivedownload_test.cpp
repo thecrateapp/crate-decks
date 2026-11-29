@@ -1234,4 +1234,89 @@ TEST_F(ProgressiveDownloadTest, PausedProgressiveDownloadIsParkedWhenNobodyWaits
     EXPECT_TRUE(staysAt(5));
 }
 
+// Diego, 2026-11-29: a full download for a deck pauses background
+// downloads too, like a progressive one.
+TEST_F(ProgressiveDownloadTest, FullDeckDownloadPausesAPrefetchDownload) {
+    const auto pCache = makeCache();
+    CacheTicket* const pAutoDj =
+            pCache->ensure(kServer, kUid2, Priority::AutoDj, flacHints(kSize));
+    QSignalSpy autoDjReady(pAutoDj, &CacheTicket::ready);
+    const int autoDj = waitForRequestOf(kUid2);
+    ASSERT_EQ(0, autoDj);
+    m_server.answer(autoDj);
+    CacheTicket* const pPrefetch =
+            pCache->ensure(kServer, kUid3, Priority::Prefetch, flacHints(kSize));
+    QSignalSpy prefetchReady(pPrefetch, &CacheTicket::ready);
+    QSignalSpy prefetchFailed(pPrefetch, &CacheTicket::failed);
+    const int prefetch = waitForRequestOf(kUid3);
+    ASSERT_EQ(1, prefetch);
+    m_server.answer(prefetch);
+    m_server.send(prefetch, 150);
+    ASSERT_TRUE(waitForPartSize(kUid3, 150));
+
+    CacheTicket* const pDeck = pCache->ensure(kServer, kUid1, Priority::Deck, flacHints(kSize));
+    QSignalSpy deckReady(pDeck, &CacheTicket::ready);
+
+    const int deck = waitForRequestOf(kUid1);
+    ASSERT_EQ(2, deck);
+    EXPECT_TRUE(m_server.rangeOf(deck).isEmpty());
+    EXPECT_TRUE(m_server.wasAborted(prefetch));
+    EXPECT_FALSE(m_server.wasAborted(autoDj));
+    EXPECT_TRUE(staysAt(3));
+    EXPECT_EQ(TrackState::Kind::Queued, pCache->trackState(kServer, kUid3).kind);
+    EXPECT_EQ(150, QFileInfo(finalPath(kUid3) + QStringLiteral(".part")).size());
+
+    m_server.serve(deck);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !deckReady.isEmpty(); }, kWaitMs));
+    // The prefetch goes on where it was
+    const int resumed = waitForRequestOf(kUid3, prefetch);
+    ASSERT_EQ(3, resumed);
+    EXPECT_EQ(QByteArrayLiteral("bytes=150-"), m_server.rangeOf(resumed));
+    EXPECT_EQ(kEtag1, m_server.ifRangeOf(resumed));
+    m_server.serve(resumed);
+    m_server.send(autoDj);
+
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !prefetchReady.isEmpty(); }, kWaitMs));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !autoDjReady.isEmpty(); }, kWaitMs));
+    EXPECT_TRUE(prefetchFailed.isEmpty());
+    EXPECT_TRUE(bytesOf(finalPath(kUid3), 0, kSize) == m_server.content);
+    EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
+TEST_F(ProgressiveDownloadTest, FullDeckDownloadNeverPausesAutoDj) {
+    const auto pCache = makeCache();
+    CacheTicket* const pAutoDj =
+            pCache->ensure(kServer, kUid2, Priority::AutoDj, flacHints(kSize));
+    QSignalSpy autoDjReady(pAutoDj, &CacheTicket::ready);
+    const int autoDj = waitForRequestOf(kUid2);
+    ASSERT_EQ(0, autoDj);
+    m_server.answer(autoDj);
+    CacheTicket* const pFirstDeck =
+            pCache->ensure(kServer, kUid3, Priority::Deck, flacHints(kSize));
+    QSignalSpy firstDeckReady(pFirstDeck, &CacheTicket::ready);
+    const int firstDeck = waitForRequestOf(kUid3);
+    ASSERT_EQ(1, firstDeck);
+    m_server.answer(firstDeck);
+
+    CacheTicket* const pDeck = pCache->ensure(kServer, kUid1, Priority::Deck, flacHints(kSize));
+    QSignalSpy deckReady(pDeck, &CacheTicket::ready);
+
+    // It waits for its turn
+    EXPECT_TRUE(staysAt(2));
+    EXPECT_FALSE(m_server.wasAborted(autoDj));
+    EXPECT_FALSE(m_server.wasAborted(firstDeck));
+    EXPECT_EQ(TrackState::Kind::Queued, pCache->trackState(kServer, kUid1).kind);
+
+    m_server.send(autoDj);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !autoDjReady.isEmpty(); }, kWaitMs));
+    const int deck = waitForRequestOf(kUid1);
+    ASSERT_EQ(2, deck);
+    EXPECT_FALSE(m_server.wasAborted(firstDeck));
+    m_server.serve(deck);
+    m_server.send(firstDeck);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !deckReady.isEmpty(); }, kWaitMs));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !firstDeckReady.isEmpty(); }, kWaitMs));
+    EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
 } // namespace

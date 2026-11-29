@@ -179,11 +179,12 @@ class CacheTicket : public QObject {
 ///   takes one; a progressive download one, and a second only while it is
 ///   free: a waiting download of Auto DJ or a deck takes it back, and so
 ///   does, unless the progressive download serves a deck, any waiting
-///   download. A progressive download that serves a deck and finds no
+///   download. A download for a deck, full or progressive, that finds no
 ///   connection free pauses a download of an offline set or the prefetch
 ///   (decision 4b), the lowest first: it waits for its turn again with its
-///   part file, and never fails for it. It never pauses one of Auto DJ or a
-///   deck. Asking again for a track that is on its way shares its download.
+///   part file or ranges, and never fails for it. It never pauses one of
+///   Auto DJ or a deck. Asking again for a track that is on its way shares
+///   its download.
 /// - The body goes to `<path>.part`, then a length check against
 ///   Content-Length (or `byte_length`), then an atomic rename. A download
 ///   that stops leaves its part file, and the next one resumes it with
@@ -389,8 +390,8 @@ class AudioCache : public QObject {
     /// server, for a download of Auto DJ or a deck. Returns whether one was.
     bool reclaimConnection(const QString& serverId);
     /// Pauses the download of an offline set or the prefetch under way on
-    /// the server, the lowest first, for a progressive download that serves
-    /// a deck. Returns whether one was.
+    /// the server, the lowest first, for a download that serves a deck.
+    /// Returns whether one was.
     bool pauseBackgroundDownload(const QString& serverId);
     /// Offers the free connections of the server to its progressive
     /// downloads.

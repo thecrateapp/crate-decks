@@ -177,8 +177,8 @@ struct AudioCache::Download {
     /// The handles ensureProgressive() gave out: while any is held, the
     /// download goes on without a ticket.
     std::weak_ptr<ProgressiveDownload> handles;
-    /// Paused for a progressive download that serves a deck (plan F4b,
-    /// decision 4b): queued again, with its part file and its share of the
+    /// Paused for a download that serves a deck (plan F4b, decision 4b):
+    /// queued again, with its part file and its share of the
     /// free space, until a connection is free.
     bool paused = false;
 
@@ -637,9 +637,8 @@ void AudioCache::pumpServer(const QString& serverId) {
         if (connectionsOf(serverId) >= maxConnections) {
             reclaimConnection(serverId);
         }
-        // Only a progressive download, which serves a deck, pauses others
-        if (connectionsOf(serverId) >= maxConnections && pDownload->pProgressive &&
-                pDownload->priority == Priority::Deck) {
+        // A deck's download, full or progressive, pauses a background one
+        if (connectionsOf(serverId) >= maxConnections && pDownload->priority == Priority::Deck) {
             pauseBackgroundDownload(serverId);
         }
         if (connectionsOf(serverId) < maxConnections) {
