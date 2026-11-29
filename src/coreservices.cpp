@@ -12,6 +12,7 @@
 #include "broadcast/broadcastmanager.h"
 #endif
 #ifdef __CRATE__
+#include "crate/cache/progressiveregistry.h"
 #include "crate/crateservers.h"
 #include "crate/ui/skin/librarystyle.h"
 #endif
@@ -882,6 +883,9 @@ void CoreServices::finalize() {
     t.start();
 
 #ifdef __CRATE__
+    // Reads that wait for a download stop: the decks' readers and the
+    // analyzers stop below, and would wait for them forever (D14)
+    crate::cache::abortReaders();
     // Crate Decks: before the database and the network go away.
     crate::CrateServers::setInstance(nullptr);
     m_pCrateServers.reset();

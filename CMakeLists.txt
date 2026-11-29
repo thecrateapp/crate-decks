@@ -5594,7 +5594,9 @@ if(CRATE)
     if(BUILD_TESTING)
       target_sources(
         mixxx-test
-        PRIVATE src/test/crate/soundsourcecrateprogressive_test.cpp
+        PRIVATE
+          src/test/crate/cachingreaderprogressive_test.cpp
+          src/test/crate/soundsourcecrateprogressive_test.cpp
       )
     endif()
   endif()
