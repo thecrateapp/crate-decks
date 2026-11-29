@@ -132,8 +132,13 @@ void ProgressiveGuard::connectDeck() {
     // On the thread that sets it: a controller's, or the engine's when a
     // track ends, so that the press is held before the engine plays
     m_pPlay->connectValueChanged(this, &ProgressiveGuard::onPlayChanged, Qt::DirectConnection);
-    m_pPlayPosition = new ControlProxy(m_options.group, QStringLiteral("playposition"), this);
-    m_pDuration = new ControlProxy(m_options.group, QStringLiteral("duration"), this);
+    // Created with the deck's play control by its engine buffer and player
+    m_pPlayPosition = new ControlProxy(ConfigKey(m_options.group, QStringLiteral("playposition")),
+            this,
+            ControlFlag::NoAssertIfMissing);
+    m_pDuration = new ControlProxy(ConfigKey(m_options.group, QStringLiteral("duration")),
+            this,
+            ControlFlag::NoAssertIfMissing);
 }
 
 qint64 ProgressiveGuard::nowMs() const {

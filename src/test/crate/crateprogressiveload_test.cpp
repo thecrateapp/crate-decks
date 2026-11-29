@@ -91,6 +91,12 @@ class CrateProgressiveLoadTest : public MixxxTest {
               m_play2(ConfigKey(kDeck2, QStringLiteral("play"))),
               m_duration1(ConfigKey(kDeck1, QStringLiteral("duration"))),
               m_position1(ConfigKey(kDeck1, QStringLiteral("playposition"))),
+              // What PlayerInfo reads
+              m_crossfader(ConfigKey(QStringLiteral("[Master]"), QStringLiteral("crossfader"))),
+              m_numDecks(ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_decks"))),
+              m_numSamplers(ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_samplers"))),
+              m_numPreviewDecks(
+                      ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_preview_decks"))),
               m_server(&m_network, fakeFlac(), QByteArrayLiteral("\"e1\"")) {
         m_play1.setButtonMode(mixxx::control::ButtonMode::Toggle);
     }
@@ -233,6 +239,10 @@ class CrateProgressiveLoadTest : public MixxxTest {
     ControlPushButton m_play2;
     ControlObject m_duration1;
     ControlObject m_position1;
+    ControlObject m_crossfader;
+    ControlObject m_numDecks;
+    ControlObject m_numSamplers;
+    ControlObject m_numPreviewDecks;
     StreamServer m_server;
     std::unique_ptr<AudioCache> m_pCache;
     std::unique_ptr<crate::playback::ProgressivePlayback> m_pPlayback;
