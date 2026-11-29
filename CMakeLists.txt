@@ -5383,6 +5383,8 @@ if(CRATE)
       src/crate/cache/audiocache.cpp
       src/crate/cache/audiocacheindex.cpp
       src/crate/cache/cachepaths.cpp
+      src/crate/cache/progressivedownload.cpp
+      src/crate/cache/rangemap.cpp
       src/crate/client/cratecapabilities.cpp
       src/crate/client/crateclient.cpp
       src/crate/client/crateserveraddress.cpp
@@ -5497,6 +5499,8 @@ if(CRATE)
         src/test/crate/decksg4render_test.cpp
         src/test/crate/cachestatusview_test.cpp
         src/test/crate/profilestore_test.cpp
+        src/test/crate/progressivedownload_test.cpp
+        src/test/crate/rangemap_test.cpp
         src/test/crate/cratecapabilities_test.cpp
         src/test/crate/crateclient_test.cpp
         src/test/crate/compatiblesmodel_test.cpp

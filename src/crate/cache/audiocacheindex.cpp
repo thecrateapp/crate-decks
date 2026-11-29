@@ -228,8 +228,18 @@ Reconciliation AudioCacheIndex::reconcile() {
     for (CacheEntry entry : stored) {
         const bool hasPath = !entry.path.isEmpty();
         const QString path = hasPath ? directory.filePath(entry.path) : QString();
-        const bool hasFile = hasPath && QFileInfo(path).isFile();
-        const bool hasPart = hasPath && QFileInfo(partPathOf(path)).isFile();
+        bool hasFile = hasPath && QFileInfo(path).isFile();
+        bool hasPart = hasPath && QFileInfo(partPathOf(path)).isFile();
+        if (hasFile && entry.state != CacheEntry::State::Ready && !entry.ranges.isEmpty()) {
+            // A progressive download stopped with the app: its incomplete
+            // file goes back to its part file, so that a file at the final
+            // path is a complete one
+            QFile::remove(partPathOf(path));
+            if (QFile::rename(path, partPathOf(path))) {
+                hasFile = false;
+                hasPart = true;
+            }
+        }
         bool keep = true;
         bool changed = false;
         if (entry.state == CacheEntry::State::Ready) {
