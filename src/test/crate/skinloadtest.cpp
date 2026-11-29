@@ -1525,9 +1525,12 @@ TEST_F(CrateSkinLoadTest, DeckArtistRowHidesEmptyFields) {
     ASSERT_NE(nullptr, pPlayer);
     ControlObject* pTrackLoaded = ControlObject::getControl(group, QStringLiteral("track_loaded"));
     ASSERT_NE(nullptr, pTrackLoaded);
-    // Loads `pTrack` as the end of a load does, without its audio: the
+    // Loads `pTrack` with the signals of a load, without its audio: the
     // labels follow the player, Crate follows PlayerInfo
+    TrackPointer pLoaded;
     const auto load = [&](const TrackPointer& pTrack) {
+        emit pPlayer->loadingTrack(pTrack, pLoaded);
+        pLoaded = pTrack;
         pTrackLoaded->forceSet(1);
         emit pPlayer->newTrackLoaded(pTrack);
         PlayerInfo::instance().setTrackInfo(group, pTrack);
@@ -1545,8 +1548,22 @@ TEST_F(CrateSkinLoadTest, DeckArtistRowHidesEmptyFields) {
         QWidget* pRow = deckArtistRow(decks.skin(), QStringLiteral("A"));
         return pRow ? pRow->height() : -1;
     };
-    const auto trackWith = [](const QString& artist, const QString& genre) {
-        TrackPointer pTrack = Track::newTemporary();
+    // A track of the library, as every load into a deck brings one: the
+    // player sends it to the analyzer, which takes only tracks with an id
+    int copies = 0;
+    const auto trackWith = [this, &decks, &profile, &copies](
+                                   const QString& artist, const QString& genre) {
+        const QString file =
+                profile.filePath(QStringLiteral("strut-%1.flac").arg(++copies));
+        EXPECT_TRUE(QFile::copy(getTestFile(u".flac"), file));
+        TrackPointer pTrack =
+                decks.coreServices()->getTrackCollectionManager()->getOrAddTrack(
+                        TrackRef::fromFilePath(file));
+        EXPECT_NE(nullptr, pTrack);
+        if (!pTrack) {
+            return Track::newTemporary();
+        }
+        EXPECT_TRUE(pTrack->getId().isValid());
         pTrack->setTitle(QStringLiteral("Strut"));
         pTrack->setArtist(artist);
         pTrack->updateGenre(genre);
