@@ -243,9 +243,11 @@ void CachingReader::process() {
                     update.status == CHUNK_READ_EOF ||
                     update.status == CHUNK_READ_INVALID ||
                     update.status == CHUNK_READ_DISCARDED);
-            if (m_state.loadAcquire() == STATE_TRACK_LOADING) {
+            const auto state = m_state.loadAcquire();
+            if (state == STATE_TRACK_LOADING || state == STATE_TRACK_UNLOADING) {
                 // Discard all results from pending read requests for the
-                // previous track before the next track has been loaded.
+                // previous track before the next track has been loaded,
+                // or while it is unloaded.
                 freeChunk(pChunk);
                 continue;
             }

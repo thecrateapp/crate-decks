@@ -367,6 +367,10 @@ AVFormatContext* SoundSourceFFmpeg::openInputFile(
     return pavInputFormatContext;
 }
 
+AVFormatContext* SoundSourceFFmpeg::openInputContext() {
+    return openInputFile(getLocalFileName());
+}
+
 void SoundSourceFFmpeg::InputAVFormatContextPtr::take(
         AVFormatContext** ppavInputFormatContext) {
     DEBUG_ASSERT(ppavInputFormatContext != nullptr);
@@ -573,8 +577,7 @@ SoundSource::OpenResult SoundSourceFFmpeg::tryOpen(
         const OpenParams& params) {
     // Open input
     {
-        AVFormatContext* pavInputFormatContext =
-                openInputFile(getLocalFileName());
+        AVFormatContext* pavInputFormatContext = openInputContext();
         if (pavInputFormatContext == nullptr) {
             kLogger.warning()
                     << "Failed to open input file"

@@ -9,6 +9,9 @@
 #include "analyzer/analyzersilence.h"
 #include "analyzer/analyzerwaveform.h"
 #include "analyzer/constants.h"
+#ifdef __CRATE__
+#include "crate/cache/progressiveregistry.h"
+#endif
 #include "library/dao/analysisdao.h"
 #include "moc_analyzerthread.cpp"
 #include "sources/audiosourcestereoproxy.h"
@@ -88,6 +91,10 @@ AnalyzerThread::AnalyzerThread(
 }
 
 void AnalyzerThread::doRun() {
+#ifdef __CRATE__
+    // Decks (D14): a read that waits for a download stops with the thread
+    const crate::cache::ReaderAbortScope abortScope([this] { return isStopping(); });
+#endif
     std::unique_ptr<AnalysisDao> pAnalysisDao;
     // The thread-local database connection  must not be closed
     // before returning from this function.

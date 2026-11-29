@@ -488,6 +488,11 @@ QString ProgressiveDownload::etag() const {
     return m_pShared->etag;
 }
 
+quint64 ProgressiveDownload::generation() const {
+    const QMutexLocker locker(&m_pShared->mutex);
+    return m_pShared->generation;
+}
+
 ProgressiveDownload::State ProgressiveDownload::state() const {
     const QMutexLocker locker(&m_pShared->mutex);
     return m_pShared->state;

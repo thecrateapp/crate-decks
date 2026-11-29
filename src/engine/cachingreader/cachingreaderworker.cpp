@@ -5,6 +5,9 @@
 #include <QtDebug>
 
 #include "analyzer/analyzersilence.h"
+#ifdef __CRATE__
+#include "crate/cache/progressiveregistry.h"
+#endif
 #include "moc_cachingreaderworker.cpp"
 #include "sources/soundsourceproxy.h"
 #include "track/track.h"
@@ -119,6 +122,13 @@ void CachingReaderWorker::run() {
     const auto id = lastId.fetchAndAddRelaxed(1) + 1;
     QThread::currentThread()->setObjectName(
             QStringLiteral("CachingReaderWorker ") + QString::number(id));
+#ifdef __CRATE__
+    // Decks (D14): a read that waits for a download stops on eject, on
+    // another track and on quit
+    const crate::cache::ReaderAbortScope abortScope([this] {
+        return m_stop.loadAcquire() || m_newTrackAvailable.loadAcquire();
+    });
+#endif
 
     Event::start(m_tag);
     while (!m_stop.loadAcquire()) {

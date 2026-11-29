@@ -5384,6 +5384,7 @@ if(CRATE)
       src/crate/cache/audiocacheindex.cpp
       src/crate/cache/cachepaths.cpp
       src/crate/cache/progressivedownload.cpp
+      src/crate/cache/progressiveregistry.cpp
       src/crate/cache/rangemap.cpp
       src/crate/client/cratecapabilities.cpp
       src/crate/client/crateclient.cpp
@@ -5500,6 +5501,7 @@ if(CRATE)
         src/test/crate/cachestatusview_test.cpp
         src/test/crate/profilestore_test.cpp
         src/test/crate/progressivedownload_test.cpp
+        src/test/crate/progressiveregistry_test.cpp
         src/test/crate/rangemap_test.cpp
         src/test/crate/cratecapabilities_test.cpp
         src/test/crate/crateclient_test.cpp
@@ -5580,6 +5582,22 @@ if(CRATE)
       target_sources(
         mixxx-test
         PRIVATE src/test/crate/powerlimithelper_test.cpp
+      )
+    endif()
+  endif()
+  # Playing a track while it downloads (D14, F4b.PR2) reads it with FFmpeg
+  if(FFMPEG)
+    target_sources(
+      mixxx-lib
+      PRIVATE src/crate/sources/soundsourcecrateprogressive.cpp
+    )
+    if(BUILD_TESTING)
+      target_sources(
+        mixxx-test
+        PRIVATE
+          src/test/crate/cachingreaderprogressive_test.cpp
+          src/test/crate/metadataimportskip_test.cpp
+          src/test/crate/soundsourcecrateprogressive_test.cpp
       )
     endif()
   endif()

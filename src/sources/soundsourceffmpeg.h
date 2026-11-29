@@ -175,6 +175,10 @@ class SoundSourceFFmpeg : public SoundSource {
             OpenMode mode,
             const OpenParams& params) override;
 
+    /// Opens the demuxer input of tryOpen(): the local file by default.
+    /// Subclasses may read through an AVIOContext of their own instead.
+    virtual AVFormatContext* openInputContext();
+
     bool initResampling(
             audio::ChannelCount* pResampledChannelCount,
             audio::SampleRate* pResampledSampleRate);
