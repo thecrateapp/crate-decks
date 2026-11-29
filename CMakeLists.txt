@@ -5502,6 +5502,7 @@ if(CRATE)
         src/test/crate/profilestore_test.cpp
         src/test/crate/progressivedownload_test.cpp
         src/test/crate/progressiveregistry_test.cpp
+        src/test/crate/trackexportwholefiles_test.cpp
         src/test/crate/rangemap_test.cpp
         src/test/crate/cratecapabilities_test.cpp
         src/test/crate/crateclient_test.cpp
