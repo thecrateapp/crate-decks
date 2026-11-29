@@ -5597,6 +5597,7 @@ if(CRATE)
         PRIVATE
           src/test/crate/cachingreaderprogressive_test.cpp
           src/test/crate/metadataimportskip_test.cpp
+          src/test/crate/progressiveanalysis_test.cpp
           src/test/crate/soundsourcecrateprogressive_test.cpp
       )
     endif()
