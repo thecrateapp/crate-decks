@@ -343,6 +343,13 @@ class AudioCache : public QObject {
     qint64 limitBytes() const {
         return m_options.limitBytes;
     }
+    /// The head and the tail a progressive download fetches first.
+    qint64 progressiveHeadBytes() const {
+        return m_options.progressiveHeadBytes;
+    }
+    qint64 progressiveTailBytes() const {
+        return m_options.progressiveTailBytes;
+    }
     Usage usage() const;
     /// The downloads on their way, then the ones waiting, the most urgent
     /// first.

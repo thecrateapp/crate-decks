@@ -172,6 +172,16 @@ QCheckBox* PrefsSection::addToggle(const QString& title, const QString& hint) {
     return pSwitch;
 }
 
+namespace {
+
+QWidget* addSegment(QVBoxLayout* pRows,
+        const QString& label,
+        const QStringList& texts,
+        QButtonGroup* pGroup,
+        QWidget* pOwner);
+
+} // namespace
+
 CacheSection::CacheSection(QWidget* pParent)
         : PrefsSection(tr("Cache"), pParent),
           m_pGauge(new LevelGauge(this)),
@@ -245,8 +255,36 @@ CacheSection::CacheSection(QWidget* pParent)
             tr("Prewarm compatibles"), tr("downloads the top 5 of the Compatibles view"));
     m_pProgressive = addToggle(tr("Progressive playback"),
             tr("FLAC, AAC, ALAC, Opus · plays before the download ends"));
-    // Plan F4b
-    m_pProgressive->parentWidget()->hide();
+    // Plan F4b.PR3: what a deck needs downloaded ahead before it plays
+    QStringList seconds;
+    for (const int choice : kSecondsAheadChoices) {
+        seconds.append(tr("%1 s").arg(choice));
+    }
+    m_pSecondsAhead = new QButtonGroup(this);
+    addSegment(rows(), tr("Minimum seconds ahead"), seconds, m_pSecondsAhead, this);
+    const QList<QAbstractButton*> chips = m_pSecondsAhead->buttons();
+    for (int index = 0; index < chips.size(); ++index) {
+        m_pSecondsAhead->setId(chips[index], kSecondsAheadChoices[index]);
+    }
+    connect(m_pSecondsAhead,
+            &QButtonGroup::idClicked,
+            this,
+            &CacheSection::secondsAheadChosen);
+}
+
+void CacheSection::showSecondsAhead(int seconds) {
+    QAbstractButton* pChip = m_pSecondsAhead->button(seconds);
+    if (pChip) {
+        pChip->setChecked(true);
+        return;
+    }
+    // A number of the settings file that no chip offers: none is checked
+    m_pSecondsAhead->setExclusive(false);
+    const QList<QAbstractButton*> chips = m_pSecondsAhead->buttons();
+    for (QAbstractButton* pOther : chips) {
+        pOther->setChecked(false);
+    }
+    m_pSecondsAhead->setExclusive(true);
 }
 
 void CacheSection::setUsage(qint64 usedBytes, qint64 limitBytes, int tracks, int downloading) {

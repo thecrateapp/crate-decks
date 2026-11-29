@@ -56,6 +56,7 @@ class SetHistory;
 class SmartMixAssist;
 class StemJobs;
 class StemSync;
+struct Confirmation;
 } // namespace crate
 
 namespace crate::library {
@@ -119,6 +120,11 @@ class CrateServerFeature : public LibraryFeature {
 
     /// The name of the cache's view in the library pane.
     static const QString kCacheViewName;
+    /// What the DJ is asked when they press play on the deck `group` with
+    /// `secondsAhead` downloaded ahead of the play head and a download at
+    /// `rateRatio` times the track's bitrate (plan F4b.PR3).
+    static Confirmation progressivePlayConfirmation(
+            const QString& group, double secondsAhead, std::optional<double> rateRatio);
     /// The name of the Smart Mix assistant's view (AssistPanel).
     static const QString kSmartMixViewName;
     /// The name of the Compatibles view (plan F5.C-PR1).
@@ -272,6 +278,9 @@ class CrateServerFeature : public LibraryFeature {
     /// Asks before downloading the tracks of a Smart Mix playlist.
     /// Asks before downloading the separation model, with its size.
     void confirmModelDownload(qint64 bytes, std::function<void(bool)> answer);
+    /// Asks whether to play the deck `group` with less downloaded ahead than
+    /// the playback rules want (plan F4b.PR3), and plays it if so.
+    void confirmProgressivePlay(const QString& group);
     void confirmSmartMixDownload(const QString& serverId,
             qint64 playlistId,
             int tracks,
@@ -401,6 +410,8 @@ class CrateServerFeature : public LibraryFeature {
     std::unique_ptr<StemJobs> m_pStemJobs;
     /// Servers whose capabilities let this account upload stem analyses.
     QSet<QString> m_stemUploads;
+    /// The decks whose play is being confirmed.
+    QSet<QString> m_confirmingPlay;
     /// The Compatibles view (plan F5.C-PR1).
     parented_ptr<recs::CompatiblesModel> m_pCompatiblesModel;
     /// Radio (plan F5.C-PR2) and Music Paths (F5.C-PR3) fill Auto DJ's queue

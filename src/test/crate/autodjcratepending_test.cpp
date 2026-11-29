@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <QFile>
+#include <QFileInfo>
 #include <QMutex>
 #include <QScopedPointer>
 #include <QSqlQuery>
@@ -21,6 +22,7 @@
 #include "control/controlpotmeter.h"
 #include "control/controlpushbutton.h"
 #include "crate/cache/audiocache.h"
+#include "crate/cache/progressiveregistry.h"
 #include "crate/client/crateclient.h"
 #include "crate/library/crateloadcoordinator.h"
 #include "crate/library/crateprefetcher.h"
@@ -34,6 +36,7 @@
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "test/crate/fakecratenetwork.h"
+#include "test/crate/fakestreamserver.h"
 #include "test/librarytest.h"
 #include "track/track.h"
 #include "util/time.h"
@@ -584,6 +587,58 @@ TEST_F(AutoDJCratePendingTest, ReadsAQueuedUncachedTrackOnAWorkerWhenItsFileArri
     ASSERT_NE(nullptr, pTrack);
     EXPECT_TRUE(pTrack->getSourceSynchronizedAt().isValid());
     EXPECT_TRUE(pTrack->getCoverInfo().hasImage());
+}
+
+// Auto DJ plays whole files only (design D4, plan F4b.PR3): the file of a
+// track that a deck plays while it downloads is at its final path at its full
+// size, but Auto DJ waits until its download is complete.
+TEST_F(AutoDJCratePendingTest, AutoDjNeverUsesProgressiveTracks) {
+    makeCrate(true);
+    QFile audio(getTestFile(u".flac"));
+    ASSERT_TRUE(audio.open(QIODevice::ReadOnly));
+    crate::test::StreamServer server(&m_network, audio.readAll(), QByteArrayLiteral("\"e1\""));
+    const QString uid = QStringLiteral("e1");
+    crate::cache::TrackHints hints;
+    hints.format = QStringLiteral("flac");
+    hints.byteLength = server.content.size();
+    crate::library::CrateQueuedTrack queued;
+    queued.track.serverId = kServer;
+    queued.track.entityUid = uid;
+    queued.track.hints = hints;
+    queued.tags.title = QStringLiteral("Progressive");
+    const QList<TrackId> ids = m_pCoordinator->trackIdsForAutoDj({queued});
+    ASSERT_EQ(1, ids.size());
+    pProcessor->getTableModel()->appendTrack(ids.first());
+
+    // A deck plays it while it downloads: its head is there, the rest not
+    const auto pDownload = m_pCache->ensureProgressive(kServer, uid, hints);
+    ASSERT_NE(nullptr, pDownload);
+    const QString path = pDownload->path();
+    crate::cache::ProgressiveRegistry::instance().add(path, pDownload);
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&] {
+                server.pump(-1, [](qint64 start, qint64) { return start == 0; });
+                return pDownload->contains(0, 1024);
+            },
+            kWaitMs));
+    ASSERT_TRUE(QFileInfo::exists(path));
+
+    EXPECT_EQ(AutoDJProcessor::ADJ_OK, pProcessor->toggleAutoDJ(true));
+    QTest::qWait(600);
+    EXPECT_TRUE(pProcessor->loads.isEmpty());
+    EXPECT_EQ(ids.first(), queueTop());
+
+    // Complete: Auto DJ loads it
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&] {
+                server.pump(-1);
+                return !pProcessor->loads.isEmpty();
+            },
+            kWaitMs));
+    EXPECT_EQ(crate::cache::ProgressiveDownload::State::Complete, pDownload->state());
+    ASSERT_EQ(1, pProcessor->loads.size());
+    EXPECT_EQ(path, pProcessor->loads[0].location);
+    crate::cache::ProgressiveRegistry::instance().remove(path);
 }
 
 } // namespace crate_autodj_pending

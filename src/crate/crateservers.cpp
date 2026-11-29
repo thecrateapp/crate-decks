@@ -16,6 +16,7 @@
 #include "crate/cratepreferences.h"
 #include "crate/db/crateserverprofiles.h"
 #include "crate/db/crateserverschema.h"
+#include "crate/playback/progressiveplayback.h"
 #include "crate/session/cratesecretstore.h"
 #include "crate/stems/stemsidecar.h"
 #include "crate/writeback/cratecorrections.h"
@@ -98,6 +99,13 @@ void CrateServers::setInstance(CrateServers* pInstance) {
 }
 
 void CrateServers::start() {
+    if (!m_pPlayback) {
+        // Before the skin: it binds the guards' controls
+        m_pPlayback = std::make_unique<playback::ProgressivePlayback>(
+                [pPreferences = m_pPreferences.get()] {
+                    return pPreferences->progressiveSecondsAhead();
+                });
+    }
     if (!db::createCrateServerSchema(database())) {
         kLogger.warning() << "Crate tables unavailable: no Crate servers this run";
         return;

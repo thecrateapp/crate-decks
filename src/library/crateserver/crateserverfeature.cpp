@@ -10,12 +10,14 @@
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QSet>
 #include <QTableView>
 #include <QTimer>
 #include <QtConcurrentRun>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -38,6 +40,7 @@
 #include "crate/library/cratesearch.h"
 #include "crate/library/cratesessionpins.h"
 #include "crate/library/cratetrackpreparer.h"
+#include "crate/playback/progressiveplayback.h"
 #include "crate/recs/compatiblesmodel.h"
 #include "crate/recs/compatiblesview.h"
 #include "crate/recs/cratepathsource.h"
@@ -783,6 +786,22 @@ void CrateServerFeature::startLoading() {
         return pCollection->getTrackById(trackId);
     };
     options.pPlayerInfo = m_dependencies.pPlayerInfo;
+    // Playing while downloading (D14, plan F4b.PR3) reads with FFmpeg
+#ifdef __FFMPEG__
+    options.progressivePlayback = [pPreferences = m_pServers->preferences()] {
+        return pPreferences->progressivePlayback();
+    };
+#endif
+    options.secondsAhead = [pPreferences = m_pServers->preferences()] {
+        return pPreferences->progressiveSecondsAhead();
+    };
+    options.pPlayback = m_pServers->progressivePlayback();
+    // The analysis a load would have asked for, once the file is whole
+    options.analyzeTrack = [this](const TrackPointer& pTrack) {
+        if (m_pLibrary && pTrack && pTrack->getId().isValid()) {
+            emit m_pLibrary->analyzeTracks({AnalyzerScheduledTrack(pTrack->getId())});
+        }
+    };
     options.applyAnalysis =
             [this](const TrackPointer& pTrack, const QString& serverId, const QString& entityUid) {
                 applyAnalysis(pTrack, serverId, entityUid);
@@ -806,6 +825,13 @@ void CrateServerFeature::startLoading() {
     const QList<CrateServerTrackModel*> models = trackModels();
     for (CrateServerTrackModel* pModel : models) {
         pModel->setLoadCoordinator(m_pLoadCoordinator.get());
+    }
+    if (playback::ProgressivePlayback* pPlayback = m_pServers->progressivePlayback()) {
+        connect(pPlayback,
+                &playback::ProgressivePlayback::confirmationNeeded,
+                this,
+                &CrateServerFeature::confirmProgressivePlay,
+                Qt::UniqueConnection);
     }
 
     CratePreferences* const pPreferences = m_pServers->preferences();
@@ -1951,6 +1977,53 @@ void CrateServerFeature::confirmModelDownload(qint64 bytes, std::function<void(b
     confirmation.action = tr("Download");
     confirmation.cancel = tr("Not now");
     openConfirmation(createConfirmation(confirmation), std::move(answer));
+}
+
+Confirmation CrateServerFeature::progressivePlayConfirmation(
+        const QString& group, double secondsAhead, std::optional<double> rateRatio) {
+    // "[Channel2]" is deck B
+    static const QRegularExpression kDeckNumber(QStringLiteral("^\\[Channel(\\d+)\\]$"));
+    const QRegularExpressionMatch match = kDeckNumber.match(group);
+    const int deck = match.hasMatch() ? match.captured(1).toInt() : 0;
+    Confirmation confirmation;
+    confirmation.context = deck > 0
+            ? tr("Deck %1").arg(QChar(QLatin1Char('A').unicode() + deck - 1))
+            : tr("Deck");
+    //: Asked when the DJ presses play on a track that is still downloading
+    confirmation.title = tr("Play before it has downloaded?");
+    QString text = tr("Only %1 s of this track are downloaded ahead of the play head.")
+                           .arg(QString::number(std::floor(secondsAhead * 10) / 10, 'f', 1));
+    if (rateRatio && *rateRatio < playback::ProgressiveGuard::kMinimumRateRatio) {
+        text += QLatin1Char(' ') +
+                tr("The download runs at %1× the speed the track plays.")
+                        .arg(QString::number(*rateRatio, 'f', 1));
+    }
+    text += QLatin1Char(' ') +
+            tr("If you play it now, it may go silent until the download "
+               "catches up.");
+    confirmation.text = text;
+    confirmation.action = tr("Play anyway");
+    confirmation.cancel = tr("Wait");
+    return confirmation;
+}
+
+void CrateServerFeature::confirmProgressivePlay(const QString& group) {
+    playback::ProgressivePlayback* const pPlayback =
+            m_pServers ? m_pServers->progressivePlayback() : nullptr;
+    if (!pPlayback || m_confirmingPlay.contains(group)) {
+        return;
+    }
+    const QPointer<playback::ProgressiveGuard> pGuard = pPlayback->guard(group);
+    m_confirmingPlay.insert(group);
+    openConfirmation(createConfirmation(progressivePlayConfirmation(group,
+                             pGuard->secondsAhead(),
+                             pGuard->rateRatio())),
+            [this, group, pGuard](bool play) {
+                m_confirmingPlay.remove(group);
+                if (play && pGuard) {
+                    pGuard->confirmPlay();
+                }
+            });
 }
 
 void CrateServerFeature::startStems(const QString& serverId) {

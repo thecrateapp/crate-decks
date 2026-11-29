@@ -19,6 +19,9 @@ namespace crate {
 /// - the cache limit: the audio cache evicts at once what it leaves out;
 /// - Auto DJ prefetch: CratePrefetcher keeps the next tracks of the queue
 ///   downloaded, or not;
+/// - progressive playback and its seconds ahead: CrateLoadCoordinator loads
+///   tracks into decks while they download, and ProgressiveGuard holds
+///   their play until enough is there;
 /// - keylock during Crate Smart Mix: the Auto DJ adapter's director turns it
 ///   on for the incoming deck, or leaves it;
 /// - the Smart Mix assistant's transition: the length SmartMixAssist asks
@@ -53,6 +56,21 @@ class CratePreferences : public QObject {
     /// ahead (plan F5.C-PR1). On by default, as the GU1 mockup shows it.
     bool prewarmCompatibles() const;
     void setPrewarmCompatibles(bool enabled);
+
+    /// Play a track while it downloads (design D14, plan F4b): FLAC, AAC,
+    /// ALAC and Opus load into a deck once their first seconds are there.
+    /// Off by default until gate G3b decides.
+    bool progressivePlayback() const;
+    void setProgressivePlayback(bool enabled);
+    /// What a deck that plays while it downloads needs downloaded ahead of
+    /// its play head before it plays without asking (and before the track
+    /// loads), in seconds: 10 by default.
+    static constexpr int kDefaultProgressiveSecondsAhead = 10;
+    static constexpr int kMinimumProgressiveSecondsAhead = 5;
+    static constexpr int kMaximumProgressiveSecondsAhead = 30;
+    int progressiveSecondsAhead() const;
+    /// Kept within the bounds above.
+    void setProgressiveSecondsAhead(int seconds);
 
     /// Crate's key instead of the key detector's. Off by default (F0 Q5).
     bool keyFromCrate() const;
@@ -115,6 +133,8 @@ class CratePreferences : public QObject {
     void cacheDirectoryChanged(const QString& directory);
     void cacheLimitChanged(qint64 limitBytes);
     void prefetchAutoDjChanged(bool enabled);
+    void progressivePlaybackChanged(bool enabled);
+    void progressiveSecondsAheadChanged(int seconds);
     void smartMixKeylockChanged(bool enabled);
     void smartMixAssistTransitionChanged(int seconds);
     void analysisPolicyChanged();
@@ -131,6 +151,7 @@ class CratePreferences : public QObject {
     QString m_cacheDirectory;
     qint64 m_cacheLimitBytes = kDefaultCacheLimitBytes;
     int m_assistTransitionSeconds = kDefaultAssistTransitionSeconds;
+    int m_progressiveSecondsAhead = kDefaultProgressiveSecondsAhead;
     QHash<QString, bool> m_flags;
 };
 

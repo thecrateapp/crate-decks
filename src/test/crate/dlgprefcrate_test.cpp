@@ -977,11 +977,11 @@ TEST_F(CrateAddServerFlowTest, PrefetchAndAnalysisSwitchesSetThePreferences) {
     EXPECT_FALSE(defaults.crateBeats);
     EXPECT_FALSE(defaults.crateKey);
     EXPECT_FALSE(defaults.gainFromLufs);
-    // Progressive playback (F4b) waits for its plan; prewarm (F5) is on
+    // Prewarm (F5) is on; progressive playback (F4b) is shown, and off
     QCheckBox* pPrewarm = page.cacheSection()->prewarm();
     EXPECT_FALSE(pPrewarm->parentWidget()->isHidden());
     EXPECT_TRUE(pPrewarm->isChecked());
-    EXPECT_TRUE(page.cacheSection()->progressivePlayback()->parentWidget()->isHidden());
+    EXPECT_FALSE(page.cacheSection()->progressivePlayback()->parentWidget()->isHidden());
 
     QSignalSpy prefetchChanged(pPreferences, &crate::CratePreferences::prefetchAutoDjChanged);
     QSignalSpy policyChanged(pPreferences, &crate::CratePreferences::analysisPolicyChanged);
@@ -1019,6 +1019,44 @@ TEST_F(CrateAddServerFlowTest, PrefetchAndAnalysisSwitchesSetThePreferences) {
     EXPECT_FALSE(pPreferences->gainFromLufs());
     EXPECT_TRUE(pPrefetch->isChecked());
     EXPECT_FALSE(pKey->isChecked());
+}
+
+// Progressive playback (plan F4b.PR3): off by default until gate G3b, and
+// the seconds a deck must have downloaded ahead of its play head, 10 by
+// default.
+TEST_F(CrateAddServerFlowTest, ProgressivePlaybackSwitchSetsThePreference) {
+    crate::DlgPrefCrate page(nullptr, m_pServers.get());
+    crate::CratePreferences* pPreferences = m_pServers->preferences();
+    QCheckBox* pProgressive = page.cacheSection()->progressivePlayback();
+    QButtonGroup* pAhead = page.cacheSection()->secondsAhead();
+    ASSERT_NE(nullptr, pAhead);
+    EXPECT_FALSE(pPreferences->progressivePlayback());
+    EXPECT_EQ(10, pPreferences->progressiveSecondsAhead());
+    EXPECT_FALSE(pProgressive->isChecked());
+    ASSERT_NE(nullptr, pAhead->checkedButton());
+    EXPECT_EQ(10, pAhead->checkedId());
+
+    QSignalSpy changed(pPreferences, &crate::CratePreferences::progressivePlaybackChanged);
+    QSignalSpy aheadChanged(pPreferences, &crate::CratePreferences::progressiveSecondsAheadChanged);
+    pProgressive->click();
+    pAhead->button(20)->click();
+
+    EXPECT_TRUE(pPreferences->progressivePlayback());
+    EXPECT_EQ(20, pPreferences->progressiveSecondsAhead());
+    EXPECT_EQ(1, changed.size());
+    EXPECT_EQ(1, aheadChanged.size());
+    const crate::CratePreferences saved(config());
+    EXPECT_TRUE(saved.progressivePlayback());
+    EXPECT_EQ(20, saved.progressiveSecondsAhead());
+    crate::DlgPrefCrate again(nullptr, m_pServers.get());
+    EXPECT_TRUE(again.cacheSection()->progressivePlayback()->isChecked());
+    EXPECT_EQ(20, again.cacheSection()->secondsAhead()->checkedId());
+
+    page.slotResetToDefaults();
+    EXPECT_FALSE(pPreferences->progressivePlayback());
+    EXPECT_EQ(10, pPreferences->progressiveSecondsAhead());
+    EXPECT_FALSE(pProgressive->isChecked());
+    EXPECT_EQ(10, pAhead->checkedId());
 }
 
 // Keylock during Crate Smart Mix (F6.C-PR3, Diego, 2026-11-15): on by

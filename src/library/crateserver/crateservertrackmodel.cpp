@@ -813,7 +813,15 @@ bool CrateServerTrackModel::requestTrackLoad(
     if (!canRequestTrackLoad(index)) {
         return false;
     }
-    m_pCoordinator->requestLoad(trackRef(index.row()), group, play);
+    // What the deck shows of a track that plays while it downloads
+    const Row& row = m_rows[index.row()];
+    CrateTrackTags tags;
+    tags.title = row.title;
+    tags.artist = row.artist;
+    tags.album = row.album;
+    tags.genre = row.genre;
+    tags.durationMs = row.durationMs;
+    m_pCoordinator->requestLoad(trackRef(index.row()), group, play, tags);
     return true;
 }
 

@@ -12,6 +12,10 @@ class QWidget;
 
 namespace crate {
 
+namespace playback {
+class ProgressivePlayback;
+} // namespace playback
+
 /// The skin of Decks (res/skins/CrateDecks), which is the default
 /// skin (design 5.2, plan V2.PR1).
 inline constexpr char kSkinName[] = "CrateDecks";
@@ -73,6 +77,14 @@ void applySkinDefaults(const UserSettingsPointer& pConfig, const QString& skinPa
 /// toolbar and its Preferences button (preferencescontrol.h), and whether each
 /// deck's track has an artist and a genre (decktrackfields.h). Does nothing
 /// for a skin without generated/vars.xml, that is, every skin but CrateDecks.
+/// Puts each deck's downloaded-ranges lane (widgets::DownloadedRanges, plan
+/// F4b.PR3) where deck_overview.xml leaves a slot for it, under the
+/// overview, following the deck's ProgressiveGuard of `pPlayback` (none
+/// without one). prepareLoadedSkin() calls it with CrateServers'.
+void placeDownloadedRanges(QWidget* pSkinRoot,
+        const SkinVariables& variables,
+        playback::ProgressivePlayback* pPlayback);
+
 void prepareLoadedSkin(QWidget* pSkinRoot,
         const QString& skinPath,
         Library* pLibrary = nullptr,

@@ -66,6 +66,10 @@ bool ProgressiveRegistry::isDownloading(const QString& path) const {
     return pDownload && pDownload->state() != ProgressiveDownload::State::Complete;
 }
 
+QStringList progressiveFileTypes() {
+    return {QStringLiteral("flac"), QStringLiteral("m4a"), QStringLiteral("opus")};
+}
+
 ReaderAbortScope::ReaderAbortScope(std::function<bool()> isAborted)
         : m_isAborted(std::move(isAborted)),
           m_pPrevious(tl_pIsAborted) {
@@ -82,6 +86,10 @@ bool isReaderAborted() {
     }
     const std::function<bool()>* const pIsAborted = tl_pIsAborted;
     return pIsAborted && *pIsAborted && (*pIsAborted)();
+}
+
+bool hasReaderAbortScope() {
+    return tl_pIsAborted != nullptr;
 }
 
 void abortReaders() {

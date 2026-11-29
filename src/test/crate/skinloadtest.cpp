@@ -56,12 +56,14 @@
 #include "crate/appidentity.h"
 #include "crate/brand/brandtext.h"
 #include "crate/cache/audiocache.h"
+#include "crate/cratepreferences.h"
 #include "crate/crateserverrows.h"
 #include "crate/crateservers.h"
 #include "crate/db/crateserverprofiles.h"
 #include "crate/db/crateserverschema.h"
 #include "crate/library/cratelibraryjson.h"
 #include "crate/library/cratelibrarystore.h"
+#include "crate/playback/progressiveplayback.h"
 #include "crate/recs/compatiblesmodel.h"
 #include "crate/recs/compatiblesview.h"
 #include "crate/recs/cratepathsource.h"
@@ -85,6 +87,7 @@
 #include "crate/ui/skin/mixerstyle.h"
 #include "crate/ui/skin/preferencescontrol.h"
 #include "crate/ui/widgets/camelotwheel.h"
+#include "crate/ui/widgets/downloadedranges.h"
 #include "crate/ui/widgets/transitionplanview.h"
 #include "database/mixxxdb.h"
 #include "dialog/dlgabout.h"
@@ -1484,6 +1487,85 @@ TEST_F(CrateSkinLoadTest, DeckHeadHidesEmptyFields) {
     // An empty deck
     set("track_loaded", 0);
     EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|No track"), head());
+}
+
+// Progressive playback (plan F4b.PR3; no mockup shows it, so the plan's
+// text): " · BUFFERING" in the deck header while the deck is below the
+// playback rules, and a 1 px lane under each overview with the downloaded
+// parts in accentHi.
+TEST_F(CrateSkinLoadTest, DeckShowsBufferingAndTheDownloadedLane) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    const QString group = QStringLiteral("[Channel1]");
+    ControlObject::getControl(group, QStringLiteral("track_loaded"))->forceSet(1);
+    ControlObject::getControl(group, QStringLiteral("file_bpm"))->forceSet(124);
+    const auto head = [&decks] {
+        waitFor([] { return false; }, 100);
+        return deckHeadTexts(decks.skin(), QStringLiteral("A")).join(u'|');
+    };
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|124.00|BPM"), head());
+    ControlObject* pBuffering = ControlObject::getControl(group, QStringLiteral("crate_buffering"));
+    ASSERT_NE(nullptr, pBuffering);
+    pBuffering->set(1);
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|124.00|BPM|·|Buffering"), head());
+    auto* pLabel = decks.skin()->findChild<QLabel*>(QStringLiteral("MonoDeckBuffering"));
+    ASSERT_NE(nullptr, pLabel);
+    // A MonoLabel, in the warning tone
+    EXPECT_EQ(QFont::AllUppercase, pLabel->font().capitalization());
+    EXPECT_EQ(QColor(QStringLiteral("#fbbf24")), pLabel->palette().color(QPalette::WindowText));
+    pBuffering->set(0);
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|124.00|BPM"), head());
+
+    // A lane under every overview, where the skin left its slot
+    waitFor([] { return false; }, 100);
+    EXPECT_TRUE(decks.skin()
+                    ->findChildren<QLabel*>(
+                            QStringLiteral("CrateDownloadedRangesSlot"))
+                    .isEmpty());
+    // Hidden, not deleted: upstream's keyboard filter keeps the skin's widgets
+    const QList<QLabel*> placed =
+            decks.skin()->findChildren<QLabel*>(QStringLiteral("CrateDownloadedRangesSlotPlaced"));
+    for (const QLabel* pSlot : placed) {
+        EXPECT_TRUE(pSlot->isHidden());
+    }
+    const QList<crate::widgets::DownloadedRanges*> lanes =
+            decks.skin()->findChildren<crate::widgets::DownloadedRanges*>();
+    const QList<QWidget*> overviews = decks.skin()->findChildren<QWidget*>(
+            QStringLiteral("CrateOverview"));
+    ASSERT_FALSE(lanes.isEmpty());
+    EXPECT_EQ(overviews.size(), lanes.size());
+    for (crate::widgets::DownloadedRanges* pLane : lanes) {
+        EXPECT_TRUE(pLane->parentWidget()->objectName().startsWith(
+                QLatin1String("CrateOverviewBox")));
+        EXPECT_EQ(1, pLane->height());
+        EXPECT_FALSE(pLane->isActive());
+    }
+
+    // Deck A reads a download: its lane shows the parts that are there
+    crate::playback::ProgressivePlayback* pPlayback =
+            crate::CrateServers::instance()->progressivePlayback();
+    ASSERT_NE(nullptr, pPlayback);
+    crate::playback::WatchedDownload download;
+    download.ranges = [] {
+        crate::cache::RangeMap ranges;
+        ranges.add(0, 400);
+        return ranges;
+    };
+    download.isComplete = [] {
+        return false;
+    };
+    download.byteLength = 1000;
+    download.audio = crate::playback::AudioSpan{0, 1000};
+    pPlayback->attach(group, download);
+    const int active = static_cast<int>(std::count_if(lanes.cbegin(),
+            lanes.cend(),
+            [](const crate::widgets::DownloadedRanges* pLane) { return pLane->isActive(); }));
+    EXPECT_GE(active, 1);
+    pPlayback->detach(group);
 }
 
 /// The "Artist · Genre" row under the title of deck `letter`, while it shows.
@@ -3479,6 +3561,146 @@ class LastMenu : public QObject {
 /// CRATE_SKIN_SCREENSHOTS=<output dir>, like Capture; the Crate page shows
 /// the mockup's two servers and its cache and Smart Mix sections, which wait
 /// for plans F4 and F6, laid out.
+// Progressive playback (plan F4b.PR3), for the comparison with the plan's
+// text (no mockup shows it): deck A reads a track while it downloads, below
+// the playback rules (BUFFERING and the downloaded-ranges lane), the
+// confirmation that a press of play asks, and the Crate page with the
+// preference on. Needs CRATE_SKIN_SCREENSHOTS=<output dir>.
+TEST_F(CrateSkinScreenshots, Progressive) {
+    const QString outDir = qEnvironmentVariable("CRATE_SKIN_SCREENSHOTS");
+    if (outDir.isEmpty()) {
+        GTEST_SKIP() << "Set CRATE_SKIN_SCREENSHOTS=<dir> to render progressive playback";
+    }
+    QDir().mkpath(outDir);
+    const bool openGl = QGuiApplication::platformName() != QLatin1String("offscreen");
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    SoundSourceProxy::registerProviders();
+    decks.writeProfile(kCrateDecks,
+            {
+                    {ConfigKey("[Library]", "SupportedFileExtensions"),
+                            SoundSourceProxy::getSupportedFileSuffixes().join(u',')},
+                    {ConfigKey("[Waveform]", "WaveformType"), QStringLiteral("7")},
+                    {ConfigKey("[Waveform]", "use_hardware_acceleration"),
+                            openGl ? QStringLiteral("3") : QStringLiteral("0")},
+                    {ConfigKey("[Controls]", "PositionDisplay"), QStringLiteral("1")},
+                    {ConfigKey("[Key]", "KeyNotation"), QStringLiteral("Lancelot")},
+                    {ConfigKey("[Config]", "hide_menubar"), QStringLiteral("1")},
+            });
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    decks.mainWindow()->menuBar()->hide();
+    decks.mainWindow()->resize(QSize(1920, 1080));
+    if (auto* pStatus = decks.skin()->findChild<crate::ServerStatus*>()) {
+        pStatus->showStatus(QStringLiteral("dev.crate.local"),
+                crate::ServerStatus::State::Connected);
+    }
+    const auto settle = [] {
+        waitFor([] { return false; }, 1200);
+    };
+    const auto save = [&](const QImage& image, const QString& name) {
+        const QString file = QDir(outDir).filePath(name + QStringLiteral(".png"));
+        EXPECT_TRUE(image.save(file)) << file.toStdString();
+    };
+    const auto mainWindow = [&] {
+        settle();
+        QImage image = decks.skin()->grab().toImage();
+        if (openGl) {
+            paintOpenGlWindows(decks.skin(), &image);
+        }
+        return image;
+    };
+
+    // Deck A: a 300 s track of which the first 90 s, a hot cue's 15 s at
+    // the middle and the tail are there; the play head just past the first
+    // part
+    const QString group = QStringLiteral("[Channel1]");
+    const auto set = [&group](const char* item, double value) {
+        if (ControlObject* pControl = ControlObject::getControl(group, QString::fromLatin1(item))) {
+            pControl->forceSet(value);
+        }
+    };
+    set("track_loaded", 1);
+    set("file_bpm", 124);
+    set("duration", 300);
+    set("playposition", 0.31);
+    crate::playback::ProgressivePlayback* pPlayback =
+            crate::CrateServers::instance()->progressivePlayback();
+    ASSERT_NE(nullptr, pPlayback);
+    crate::playback::WatchedDownload download;
+    download.ranges = [] {
+        crate::cache::RangeMap ranges;
+        ranges.add(0, 3'000'000);
+        ranges.add(5'000'000, 5'500'000);
+        ranges.add(9'700'000, 10'000'000);
+        return ranges;
+    };
+    download.isComplete = [] {
+        return false;
+    };
+    download.byteLength = 10'000'000;
+    download.audio = crate::playback::AudioSpan{0, 10'000'000};
+    pPlayback->attach(group, download);
+    const QImage window = mainWindow();
+    save(window, QStringLiteral("progressive-deck"));
+    // Deck A's head and overview, three times as large
+    QWidget* pBox = nullptr;
+    // The lane on screen: each layout of the skin has its own
+    const QList<crate::widgets::DownloadedRanges*> lanes =
+            decks.skin()->findChildren<crate::widgets::DownloadedRanges*>();
+    for (const crate::widgets::DownloadedRanges* pLane : lanes) {
+        if (pLane->isActive() && pLane->isVisible() &&
+                (!pBox || pLane->width() > pBox->width())) {
+            pBox = pLane->parentWidget();
+        }
+    }
+    ASSERT_NE(nullptr, pBox);
+    const QRect box(pBox->mapTo(decks.skin(), QPoint(0, 0)), pBox->size());
+    const QRect around = box.adjusted(-24, -150, 24, 24).intersected(window.rect());
+    save(window.copy(around).scaled(around.size() * 3,
+                 Qt::IgnoreAspectRatio,
+                 Qt::FastTransformation),
+            QStringLiteral("progressive-deck-a-3x"));
+
+    // A press of play below the rule asks
+    std::unique_ptr<crate::CrateDialog> pConfirm(crate::createConfirmation(
+            crate::library::CrateServerFeature::progressivePlayConfirmation(group,
+                    pPlayback->guard(group)->secondsAhead(),
+                    0.9),
+            decks.mainWindow()));
+    pConfirm->open();
+    settle();
+    save(pConfirm->grab().toImage(), QStringLiteral("progressive-confirm"));
+    save(overMainWindow(window, pConfirm.get()), QStringLiteral("progressive-confirm-over"));
+    pConfirm->reject();
+    pPlayback->detach(group);
+
+    // The Crate page with progressive playback on
+    ControlObject::set(crate::showPreferencesKey(), 1);
+    QWidget* pPreferences = topLevelOf("DlgPreferences");
+    ASSERT_NE(nullptr, pPreferences);
+    pPreferences->resize(QSize(1180, 940));
+    auto* pTree = pPreferences->findChild<QTreeWidget*>(QStringLiteral("contentsTreeWidget"));
+    ASSERT_NE(nullptr, pTree);
+    pTree->setCurrentItem(pTree->topLevelItem(pTree->topLevelItemCount() - 1));
+    auto* pCratePage = pPreferences->findChild<crate::DlgPrefCrate*>();
+    ASSERT_NE(nullptr, pCratePage);
+    pCratePage->cacheSection()->setUsage(18'400'000'000, 40'000'000'000, 1204, 31);
+    pCratePage->cacheSection()->setLocation(QStringLiteral("~/.cratedecks/cache"));
+    pCratePage->cacheSection()->progressivePlayback()->setChecked(true);
+    for (QWidget* pAncestor = pCratePage->parentWidget(); pAncestor;
+            pAncestor = pAncestor->parentWidget()) {
+        if (auto* pScroll = qobject_cast<QScrollArea*>(pAncestor)) {
+            pScroll->ensureWidgetVisible(pCratePage->cacheSection()->progressivePlayback(), 0, 200);
+            break;
+        }
+    }
+    settle();
+    save(pPreferences->grab().toImage(), QStringLiteral("progressive-prefs"));
+    pPreferences->hide();
+}
+
 TEST_F(CrateSkinScreenshots, Dialogs) {
     const QString outDir = qEnvironmentVariable("CRATE_SKIN_SCREENSHOTS");
     if (outDir.isEmpty()) {
