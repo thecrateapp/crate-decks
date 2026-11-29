@@ -5585,6 +5585,19 @@ if(CRATE)
       )
     endif()
   endif()
+  # Playing a track while it downloads (D14, F4b.PR2) reads it with FFmpeg
+  if(FFMPEG)
+    target_sources(
+      mixxx-lib
+      PRIVATE src/crate/sources/soundsourcecrateprogressive.cpp
+    )
+    if(BUILD_TESTING)
+      target_sources(
+        mixxx-test
+        PRIVATE src/test/crate/soundsourcecrateprogressive_test.cpp
+      )
+    endif()
+  endif()
   # Decks' stem files and the NI STEM reader they go through (ST5.PR2)
   if(BUILD_TESTING AND STEM)
     target_sources(

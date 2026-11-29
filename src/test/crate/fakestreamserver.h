@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QSet>
 #include <algorithm>
+#include <functional>
 #include <utility>
 
 #include "test/crate/fakecratenetwork.h"
@@ -126,6 +127,61 @@ class StreamServer {
     void serve(int index) {
         answer(index);
         send(index);
+    }
+
+    /// Whether request `index` has its status and headers.
+    bool isAnswered(int index) const {
+        return m_answers.contains(index);
+    }
+    /// Whether request `index` is still open: neither finished nor aborted.
+    bool isOpen(int index) const {
+        const FakeReply* const pReply = replyOf(index);
+        return pReply && !pReply->isFinished();
+    }
+
+    /// The part of the file request `index` asks for, [start, end).
+    std::pair<qint64, qint64> requestedRangeOf(int index) const {
+        const qint64 size = content.size();
+        const QByteArray range = rangeOf(index);
+        if (!range.startsWith("bytes=")) {
+            return {0, size};
+        }
+        const QByteArray spec = range.mid(6);
+        const qsizetype dash = spec.indexOf('-');
+        if (dash == 0) {
+            return {std::max<qint64>(0, size - spec.mid(1).toLongLong()), size};
+        }
+        const QByteArray last = spec.mid(dash + 1);
+        return {spec.left(dash).toLongLong(),
+                last.isEmpty() ? size : std::min(size, last.toLongLong() + 1)};
+    }
+
+    /// Answers every open request whose range `serves` accepts (every one
+    /// by default), then sends up to `bytes` more of its body (all of it if
+    /// negative): a download at a controlled pace. Returns how many bytes it
+    /// sent.
+    qint64 pump(qint64 bytes,
+            const std::function<bool(qint64 start, qint64 end)>& serves = nullptr) {
+        qint64 sentBytes = 0;
+        for (int index = 0; index < m_pNetwork->sent.size(); ++index) {
+            if (!isOpen(index)) {
+                continue;
+            }
+            const auto [start, end] = requestedRangeOf(index);
+            if (serves && !serves(start, end)) {
+                continue;
+            }
+            if (!isAnswered(index)) {
+                answer(index);
+                if (!isAnswered(index) || !isOpen(index)) {
+                    continue;
+                }
+            }
+            const qint64 before = m_answers.value(index).sent;
+            send(index, bytes);
+            sentBytes += m_answers.value(index).sent - before;
+        }
+        return sentBytes;
     }
 
   private:

@@ -39,6 +39,9 @@
 #ifdef __STEM__
 #include "sources/soundsourcestem.h"
 #endif
+#if defined(__CRATE__) && defined(__FFMPEG__)
+#include "crate/sources/soundsourcecrateprogressive.h"
+#endif
 
 #include "library/coverartutils.h"
 #include "track/globaltrackcache.h"
@@ -244,6 +247,12 @@ bool SoundSourceProxy::registerProviders() {
     // Register the high-priority reference providers AFTER all other
     // providers to verify that their priorities are correct.
     registerReferenceSoundSourceProviders(&s_soundSourceProviders);
+#if defined(__CRATE__) && defined(__FFMPEG__)
+    // Decks (D14): files still downloading, before every other decoder,
+    // which it hands every other file
+    registerSoundSourceProvider(&s_soundSourceProviders,
+            std::make_shared<crate::sources::SoundSourceProviderCrateProgressive>());
+#endif
 
     const QStringList supportedFileTypes = getSupportedFileTypes();
     VERIFY_OR_DEBUG_ASSERT(!supportedFileTypes.isEmpty()) {

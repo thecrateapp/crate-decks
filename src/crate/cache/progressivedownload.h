@@ -190,6 +190,9 @@ class ProgressiveDownload : public QObject {
     /// The size of the file; -1 until it is known. Any thread.
     qint64 byteLength() const;
     QString etag() const;
+    /// Goes up each time the download restarts (restarted()): bytes read
+    /// under another generation are of another file. Any thread.
+    quint64 generation() const;
     State state() const;
     /// Why it failed, once it did.
     std::optional<crate::Error> error() const;
