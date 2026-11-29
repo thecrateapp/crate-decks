@@ -945,6 +945,8 @@ The waiting read itself wakes in 4–10 ms (F4b.PR2's tests). Seen, not caused b
 
 **Gate G3b (Diego):** tras F4b, si la reproducción progresiva va activada por defecto o queda como preferencia apagada.
 
+**Decided (Diego, 2026-11-29), gate G3b closed:** progressive playback stays a preference, **off by default**. While a deck plays, the next track has more than enough time to download, and Auto DJ's prefetch and "Prewarm compatibles" already fetch it ahead; progressive playback is for loading an unplanned track cold, above all away from home. As built it already does what Diego wants when it is on: the deck loads once the minimum seconds are there (10 by default) and plays without asking on a fast link, and the cover, the waveform and the file's tags come when the download ends.
+
 ---
 
 ## F5 · Recomendaciones
