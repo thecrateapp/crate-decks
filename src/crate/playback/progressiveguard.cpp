@@ -1,8 +1,6 @@
 #include "crate/playback/progressiveguard.h"
 
 #include <QDateTime>
-#include <QMetaObject>
-#include <QThread>
 #include <algorithm>
 #include <cmath>
 
@@ -20,6 +18,9 @@ const mixxx::Logger kLogger("crate::playback::ProgressiveGuard");
 
 const QString kBufferingItem = QStringLiteral("crate_buffering");
 const QString kBufferedAheadItem = QStringLiteral("crate_buffered_ahead");
+/// The deck's engine buffer creates them (EngineBuffer, with CRATE).
+const QString kPlayInhibitItem = QStringLiteral("crate_play_inhibit");
+const QString kPlayHeldItem = QStringLiteral("crate_play_held");
 
 /// The control `key`, created if nothing has (the skin creates the ones
 /// it binds before the guard exists).
@@ -116,22 +117,25 @@ ProgressiveGuard::ProgressiveGuard(Options options, QObject* parent)
 }
 
 ProgressiveGuard::~ProgressiveGuard() {
-    m_holdPlay = false;
+    holdPlay(false);
 }
 
 void ProgressiveGuard::connectDeck() {
     if (m_pPlay) {
         return;
     }
-    const ConfigKey playKey(m_options.group, QStringLiteral("play"));
-    if (!ControlObject::exists(playKey)) {
+    // Created with the deck's play control by its engine buffer
+    const ConfigKey inhibitKey(m_options.group, kPlayInhibitItem);
+    if (!ControlObject::exists(inhibitKey)) {
         // The deck comes later (a skin with more decks): attach() asks again
         return;
     }
-    m_pPlay = new ControlProxy(playKey, this);
-    // On the thread that sets it: a controller's, or the engine's when a
-    // track ends, so that the press is held before the engine plays
-    m_pPlay->connectValueChanged(this, &ProgressiveGuard::onPlayChanged, Qt::DirectConnection);
+    m_pPlay = new ControlProxy(ConfigKey(m_options.group, QStringLiteral("play")), this);
+    m_pPlayInhibit = new ControlProxy(inhibitKey, this);
+    m_pPlayInhibit->set(0.0);
+    m_pPlayHeld = new ControlProxy(ConfigKey(m_options.group, kPlayHeldItem), this);
+    // Queued from the thread that pressed play, a controller's or the engine's
+    m_pPlayHeld->connectValueChanged(this, &ProgressiveGuard::onPlayHeld);
     // Created with the deck's play control by its engine buffer and player
     m_pPlayPosition = new ControlProxy(ConfigKey(m_options.group, QStringLiteral("playposition")),
             this,
@@ -171,7 +175,7 @@ void ProgressiveGuard::detach() {
     m_timer.stop();
     m_attached = false;
     m_download = WatchedDownload();
-    m_holdPlay = false;
+    holdPlay(false);
     m_secondsAhead = 0;
     m_rateRatio.reset();
     m_lastRanges = cache::RangeMap();
@@ -197,7 +201,7 @@ void ProgressiveGuard::update() {
         // The deck has not loaded the track yet
         m_secondsAhead = 0;
         m_rateRatio.reset();
-        m_holdPlay = !complete && !m_confirmed;
+        holdPlay(!complete && !m_confirmed);
         m_pBufferedAhead->set(0.0);
         setBuffering(!complete);
         return;
@@ -237,7 +241,7 @@ void ProgressiveGuard::update() {
     // While the rate is not measured yet, the seconds ahead decide alone
     const bool fastEnough = !m_rateRatio || *m_rateRatio >= m_options.minimumRateRatio;
     const bool playable = toTheEnd || (m_secondsAhead >= needed && fastEnough);
-    m_holdPlay = !playable && !m_confirmed;
+    holdPlay(!playable && !m_confirmed);
     m_pBufferedAhead->set(std::round(m_secondsAhead * 10.0) / 10.0);
     setBuffering(!playable);
 }
@@ -247,6 +251,12 @@ void ProgressiveGuard::setBuffering(bool buffering) {
     if (buffering != m_buffering) {
         m_buffering = buffering;
         emit bufferingChanged(buffering);
+    }
+}
+
+void ProgressiveGuard::holdPlay(bool hold) {
+    if (m_pPlayInhibit) {
+        m_pPlayInhibit->set(hold ? 1.0 : 0.0);
     }
 }
 
@@ -277,21 +287,14 @@ QList<std::pair<double, double>> ProgressiveGuard::downloadedFractions() const {
     return fractions;
 }
 
-void ProgressiveGuard::onPlayChanged(double value) {
-    if (value <= 0.0 || !m_holdPlay.load()) {
+void ProgressiveGuard::onPlayHeld() {
+    // A press that arrives after the rule was met or the deck let go was
+    // refused all the same: the next one plays
+    if (!m_attached || !m_pPlayInhibit->toBool()) {
         return;
     }
-    // Before the engine plays more than a callback of it
-    m_pPlay->set(0.0);
-    const auto ask = [this] {
-        kLogger.info() << m_options.group << "holds play: not enough downloaded ahead";
-        emit confirmationNeeded(m_options.group);
-    };
-    if (QThread::currentThread() == thread()) {
-        ask();
-    } else {
-        QMetaObject::invokeMethod(this, ask, Qt::QueuedConnection);
-    }
+    kLogger.info() << m_options.group << "holds play: not enough downloaded ahead";
+    emit confirmationNeeded(m_options.group);
 }
 
 void ProgressiveGuard::confirmPlay() {
@@ -299,7 +302,7 @@ void ProgressiveGuard::confirmPlay() {
         return;
     }
     m_confirmed = true;
-    m_holdPlay = false;
+    holdPlay(false);
     if (m_pPlay) {
         m_pPlay->set(1.0);
     }

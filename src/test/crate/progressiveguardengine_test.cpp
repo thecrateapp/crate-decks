@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <QList>
+#include <QSignalSpy>
 #include <algorithm>
 #include <functional>
 #include <memory>
@@ -15,9 +16,16 @@
 #include "control/controlobject.h"
 #include "control/controlproxy.h"
 #include "controllers/midi/midimessage.h"
+#include "crate/cache/rangemap.h"
+#include "crate/playback/progressiveguard.h"
 #include "test/signalpathtest.h"
 
 namespace {
+
+using crate::cache::RangeMap;
+using crate::playback::AudioSpan;
+using crate::playback::ProgressiveGuard;
+using crate::playback::WatchedDownload;
 
 /// A way to press play: what a press and its release set.
 struct PlayPath {
@@ -211,6 +219,57 @@ TEST_F(ProgressiveGuardEngineTest, DefaultHasNoEffect) {
     EXPECT_EQ(1.0, get("play"));
     EXPECT_FALSE(rendersSilence());
     EXPECT_EQ(0, m_held);
+}
+
+/// ProgressiveGuard over the real engine: below the rule a press never
+/// sounds and asks for confirmation; confirmPlay() plays.
+TEST_F(ProgressiveGuardEngineTest, GuardHoldsPlayBeforeTheEngineReadsIt) {
+    ProgressiveGuard::Options options;
+    options.group = m_sGroup1;
+    options.intervalMs = 0;
+    ProgressiveGuard guard(options);
+    QSignalSpy confirmations(&guard, &ProgressiveGuard::confirmationNeeded);
+
+    // Two seconds of the track's audio are there, of the ten it needs
+    constexpr qint64 kFileBytes = 1'000'000;
+    constexpr AudioSpan kAudio{1'000, kFileBytes};
+    // As the player sets it once the track's metadata is read
+    const double seconds = get("track_samples") / 2.0 / get("track_samplerate");
+    ASSERT_LT(10.0, seconds);
+    set("duration", seconds);
+    RangeMap ranges;
+    ranges.add(0, kAudio.start + static_cast<qint64>(kAudio.length() * 2.0 / seconds));
+    WatchedDownload download;
+    download.ranges = [ranges] { return ranges; };
+    download.isComplete = [] { return false; };
+    download.byteLength = kFileBytes;
+    download.audio = kAudio;
+    guard.attach(download);
+    ASSERT_TRUE(guard.isBuffering());
+    EXPECT_EQ(1.0, get("crate_play_inhibit"));
+
+    set("play", 1.0);
+    expectHeld("play");
+    EXPECT_EQ(1, confirmations.size());
+    EXPECT_EQ(m_sGroup1, confirmations.first().first().toString());
+
+    guard.confirmPlay();
+    EXPECT_EQ(0.0, get("crate_play_inhibit"));
+    EXPECT_EQ(1.0, get("play"));
+    ProcessBuffer();
+    EXPECT_FALSE(rendersSilence());
+    EXPECT_LT(0.0, get("playposition"));
+    EXPECT_EQ(1, confirmations.size());
+
+    // A new load holds again; letting go of the download clears it
+    set("play", 0.0);
+    guard.attach(download);
+    EXPECT_EQ(1.0, get("crate_play_inhibit"));
+    guard.detach();
+    EXPECT_EQ(0.0, get("crate_play_inhibit"));
+    set("play", 1.0);
+    EXPECT_EQ(1.0, get("play"));
+    EXPECT_EQ(1, confirmations.size());
 }
 
 } // namespace
