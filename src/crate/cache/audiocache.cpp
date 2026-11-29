@@ -177,6 +177,21 @@ struct AudioCache::Download {
     /// The handles ensureProgressive() gave out: while any is held, the
     /// download goes on without a ticket.
     std::weak_ptr<ProgressiveDownload> handles;
+    /// Paused for a download that serves a deck (plan F4b, decision 4b):
+    /// queued again, with its part file and its share of the
+    /// free space, until a connection is free.
+    bool paused = false;
+
+    /// What its tickets ask for, or a deck while a handle is held.
+    Priority currentPriority() const {
+        Priority current = handles.expired() ? Priority::OfflineSet : Priority::Deck;
+        for (const QPointer<CacheTicket>& pTicket : tickets) {
+            if (pTicket) {
+                current = std::max(current, pTicket->priority());
+            }
+        }
+        return current;
+    }
 };
 
 CacheTicket::CacheTicket(AudioCache* pCache,
@@ -325,7 +340,7 @@ AudioCache::~AudioCache() {
         closePart(pDownload);
         if (const auto& pProgressive = pDownload->pProgressive) {
             disconnect(pProgressive.get(), nullptr, this, nullptr);
-            if (pDownload->phase == Download::Phase::Transferring) {
+            if (pDownload->phase == Download::Phase::Transferring || pDownload->paused) {
                 persistProgressive(pDownload);
                 const auto it = m_entries.find(pDownload->key);
                 if (it != m_entries.end() && it->state == CacheEntry::State::Downloading) {
@@ -452,12 +467,7 @@ void AudioCache::detach(CacheTicket* pTicket) {
             continue;
         }
         if (!pDownload->tickets.isEmpty() || !pDownload->handles.expired()) {
-            Priority priority = pDownload->handles.expired() ? Priority::OfflineSet
-                                                             : Priority::Deck;
-            for (const QPointer<CacheTicket>& pOther : std::as_const(pDownload->tickets)) {
-                priority = std::max(priority, pOther->priority());
-            }
-            pDownload->priority = priority;
+            pDownload->priority = pDownload->currentPriority();
             return;
         }
         if (pDownload->phase != Download::Phase::Finalizing) {
@@ -469,23 +479,143 @@ void AudioCache::detach(CacheTicket* pTicket) {
     }
 }
 
-int AudioCache::activeDownloads(const QString& serverId) const {
-    return static_cast<int>(std::count_if(m_downloads.cbegin(),
+int AudioCache::connectionsOf(const QString& serverId) const {
+    int connections = 0;
+    for (const DownloadPtr& pDownload : m_downloads) {
+        if (pDownload->serverId != serverId ||
+                (pDownload->phase != Download::Phase::Probing &&
+                        pDownload->phase != Download::Phase::Transferring)) {
+            continue;
+        }
+        connections += pDownload->pProgressive ? pDownload->pProgressive->connectionLimit() : 1;
+    }
+    return connections;
+}
+
+bool AudioCache::isListed(const DownloadPtr& pDownload) const {
+    return std::find(m_downloads.cbegin(), m_downloads.cend(), pDownload) != m_downloads.cend();
+}
+
+bool AudioCache::grantConnection(const DownloadPtr& pDownload) const {
+    if (!isListed(pDownload) ||
+            connectionsOf(pDownload->serverId) >= m_options.maxDownloadsPerServer) {
+        return false;
+    }
+    // A download waiting for its first connection comes before a second
+    // one: one of Auto DJ or a deck always, any other unless this download
+    // serves a deck
+    const Priority outranking = std::min(pDownload->priority, Priority::AutoDj);
+    return std::none_of(m_downloads.cbegin(),
             m_downloads.cend(),
-            [&serverId](const DownloadPtr& pDownload) {
-                return pDownload->serverId == serverId &&
-                        (pDownload->phase == Download::Phase::Probing ||
-                                pDownload->phase == Download::Phase::Transferring);
-            }));
+            [&pDownload, outranking](const DownloadPtr& pOther) {
+                return pOther != pDownload && pOther->serverId == pDownload->serverId &&
+                        pOther->phase == Download::Phase::Queued &&
+                        pOther->priority >= outranking;
+            });
+}
+
+bool AudioCache::reclaimConnection(const QString& serverId) {
+    DownloadPtr pLowest;
+    for (const DownloadPtr& pDownload : m_downloads) {
+        if (pDownload->serverId == serverId && pDownload->pProgressive &&
+                pDownload->phase == Download::Phase::Transferring &&
+                pDownload->pProgressive->connectionLimit() > 1 &&
+                (!pLowest || pDownload->priority < pLowest->priority)) {
+            pLowest = pDownload;
+        }
+    }
+    if (!pLowest) {
+        return false;
+    }
+    ProgressiveDownload* const pProgressive = pLowest->pProgressive.get();
+    pProgressive->setConnectionLimit(pProgressive->connectionLimit() - 1);
+    return true;
+}
+
+bool AudioCache::pauseBackgroundDownload(const QString& serverId) {
+    DownloadPtr pLowest;
+    for (const DownloadPtr& pDownload : m_downloads) {
+        if (pDownload->serverId != serverId || pDownload->priority > Priority::Prefetch ||
+                (pDownload->phase != Download::Phase::Probing &&
+                        pDownload->phase != Download::Phase::Transferring)) {
+            continue;
+        }
+        // The lowest first; of two alike, the one that came last
+        if (!pLowest || pDownload->priority <= pLowest->priority) {
+            pLowest = pDownload;
+        }
+    }
+    if (!pLowest) {
+        return false;
+    }
+    kLogger.info() << "Pausing the download of" << pLowest->entityUid << "for a deck";
+    const bool transferring = pLowest->phase == Download::Phase::Transferring;
+    // Queued first: what the pause sends finds it waiting
+    pLowest->phase = Download::Phase::Queued;
+    pLowest->paused = true;
+    if (pLowest->pProgressive) {
+        // Its ranges are kept as it pauses
+        pLowest->pProgressive->pause();
+    } else {
+        dropReply(pLowest);
+        closePart(pLowest);
+        if (transferring) {
+            // The request it stopped was no failed attempt
+            pLowest->attempts = std::max(0, pLowest->attempts - 1);
+        }
+    }
+    const auto it = m_entries.find(pLowest->key);
+    if (it != m_entries.end() && it->state == CacheEntry::State::Downloading) {
+        it->state = CacheEntry::State::Pending;
+        store(*it);
+    }
+    emit usageChanged();
+    emit trackChanged(pLowest->serverId, pLowest->entityUid);
+    return true;
+}
+
+void AudioCache::offerConnections(const QString& serverId) {
+    std::vector<DownloadPtr> progressive;
+    for (const DownloadPtr& pDownload : m_downloads) {
+        if (pDownload->serverId == serverId && pDownload->pProgressive &&
+                pDownload->phase == Download::Phase::Transferring) {
+            progressive.push_back(pDownload);
+        }
+    }
+    std::stable_sort(progressive.begin(),
+            progressive.end(),
+            [](const DownloadPtr& a, const DownloadPtr& b) {
+                return a->priority > b->priority;
+            });
+    for (const DownloadPtr& pDownload : progressive) {
+        if (connectionsOf(serverId) >= m_options.maxDownloadsPerServer) {
+            return;
+        }
+        if (isListed(pDownload)) {
+            pDownload->pProgressive->offerConnection();
+        }
+    }
 }
 
 void AudioCache::pump() {
     if (!m_loaded) {
         return;
     }
+    QStringList servers;
+    for (const DownloadPtr& pDownload : m_downloads) {
+        if (!servers.contains(pDownload->serverId)) {
+            servers.append(pDownload->serverId);
+        }
+    }
+    for (const QString& serverId : std::as_const(servers)) {
+        pumpServer(serverId);
+    }
+}
+
+void AudioCache::pumpServer(const QString& serverId) {
     std::vector<DownloadPtr> queued;
     for (const DownloadPtr& pDownload : m_downloads) {
-        if (pDownload->phase == Download::Phase::Queued) {
+        if (pDownload->serverId == serverId && pDownload->phase == Download::Phase::Queued) {
             queued.push_back(pDownload);
         }
     }
@@ -493,14 +623,64 @@ void AudioCache::pump() {
     std::stable_sort(queued.begin(), queued.end(), [](const DownloadPtr& a, const DownloadPtr& b) {
         return a->priority > b->priority;
     });
+    const int maxConnections = m_options.maxDownloadsPerServer;
+    // A start may end another download at once, and pump() again
+    const auto mayStart = [this](const DownloadPtr& pDownload) {
+        return pDownload->phase == Download::Phase::Queued && isListed(pDownload);
+    };
+    // Auto DJ and the decks first: a second connection of a progressive
+    // download goes back for them
     for (const DownloadPtr& pDownload : queued) {
-        if (activeDownloads(pDownload->serverId) < m_options.maxDownloadsPerServer) {
+        if (pDownload->priority < Priority::AutoDj || !mayStart(pDownload)) {
+            continue;
+        }
+        if (connectionsOf(serverId) >= maxConnections) {
+            reclaimConnection(serverId);
+        }
+        // A deck's download, full or progressive, pauses a background one
+        if (connectionsOf(serverId) >= maxConnections && pDownload->priority == Priority::Deck) {
+            pauseBackgroundDownload(serverId);
+        }
+        if (connectionsOf(serverId) < maxConnections) {
             start(pDownload);
         }
     }
+    // Then the second connections of the progressive downloads that serve a
+    // deck, and the rest
+    offerConnections(serverId);
+    for (const DownloadPtr& pDownload : queued) {
+        if (mayStart(pDownload) && connectionsOf(serverId) < maxConnections) {
+            start(pDownload);
+        }
+    }
+    offerConnections(serverId);
+}
+
+void AudioCache::schedulePump() {
+    if (m_pumpScheduled) {
+        return;
+    }
+    m_pumpScheduled = true;
+    QTimer::singleShot(0, this, [this] {
+        m_pumpScheduled = false;
+        pump();
+    });
 }
 
 void AudioCache::start(const DownloadPtr& pDownload) {
+    pDownload->paused = false;
+    if (pDownload->pProgressive &&
+            pDownload->pProgressive->state() == ProgressiveDownload::State::Paused) {
+        // Paused for a deck: it goes on with what it has
+        pDownload->phase = Download::Phase::Transferring;
+        CacheEntry& entry = entryOf(pDownload->serverId, pDownload->entityUid);
+        entry.state = CacheEntry::State::Downloading;
+        store(entry);
+        pDownload->pProgressive->start();
+        emit usageChanged();
+        emit trackChanged(pDownload->serverId, pDownload->entityUid);
+        return;
+    }
     if (!pDownload->pProgressive) {
         // The part file of a progressive download has its parts anywhere:
         // only a progressive download resumes it
@@ -559,6 +739,13 @@ void AudioCache::makeProgressive(const DownloadPtr& pDownload, const QString& re
     options.byteLength = pDownload->hints.byteLength.value_or(-1);
     options.headBytes = m_options.progressiveHeadBytes;
     options.tailBytes = m_options.progressiveTailBytes;
+    options.nearBytes = m_options.progressiveNearBytes;
+    const std::weak_ptr<Download> weakDownload = pDownload;
+    // The handles may outlive the cache
+    options.acquireConnection = [pCache = QPointer<AudioCache>(this), weakDownload] {
+        const DownloadPtr pActive = weakDownload.lock();
+        return pCache && pActive && pCache->grantConnection(pActive);
+    };
     // Without a parent: the handles may outlive the cache. It goes on the
     // main thread, whichever thread drops it last
     pDownload->pProgressive = std::shared_ptr<ProgressiveDownload>(
@@ -566,7 +753,6 @@ void AudioCache::makeProgressive(const DownloadPtr& pDownload, const QString& re
                 pProgressive->deleteLater();
             });
     ProgressiveDownload* const pProgressive = pDownload->pProgressive.get();
-    const std::weak_ptr<Download> weakDownload = pDownload;
     const auto active = [this, weakDownload]() -> DownloadPtr {
         DownloadPtr pActive = weakDownload.lock();
         if (!pActive ||
@@ -619,12 +805,23 @@ void AudioCache::makeProgressive(const DownloadPtr& pDownload, const QString& re
                     finish(pActive, error);
                 }
             });
+    // Out of the call that released it: a start may call back into it
+    connect(pProgressive, &ProgressiveDownload::connectionReleased, this, [this] {
+        schedulePump();
+    });
     connect(pProgressive, &ProgressiveDownload::unused, this, [this, active] {
         const DownloadPtr pActive = active();
-        if (pActive && pActive->handles.expired() && pActive->tickets.isEmpty() &&
-                pActive->phase != Download::Phase::Finalizing) {
-            stop(pActive);
+        if (!pActive || !pActive->handles.expired() ||
+                pActive->phase == Download::Phase::Finalizing) {
+            return;
         }
+        if (pActive->tickets.isEmpty()) {
+            stop(pActive);
+            return;
+        }
+        // No deck holds it any more: its tickets say how urgent it is, and
+        // one of an offline set or the prefetch gives way to a deck (4b)
+        pActive->priority = pActive->currentPriority();
     });
 }
 
@@ -673,7 +870,12 @@ std::shared_ptr<ProgressiveDownload> AudioCache::ensureProgressive(
         }
         if (pDownload->pProgressive) {
             pDownload->priority = Priority::Deck;
-            return handleOf(pDownload);
+            std::shared_ptr<ProgressiveDownload> pHandle = handleOf(pDownload);
+            if (pDownload->phase == Download::Phase::Queued) {
+                // Now for a deck: it may pause a download of lower priority
+                pump();
+            }
+            return pHandle;
         }
         if (pDownload->phase == Download::Phase::Finalizing || relativePath.isEmpty()) {
             return nullptr;
@@ -1208,7 +1410,9 @@ void AudioCache::finish(const DownloadPtr& pDownload, const std::optional<Error>
 void AudioCache::stop(const DownloadPtr& pDownload) {
     dropReply(pDownload);
     closePart(pDownload);
-    const bool transferring = pDownload->phase == Download::Phase::Transferring;
+    // A download paused for a deck has its file where it is read too
+    const bool transferring =
+            pDownload->phase == Download::Phase::Transferring || pDownload->paused;
     if (const auto& pProgressive = pDownload->pProgressive) {
         disconnect(pProgressive.get(), nullptr, this, nullptr);
         if (transferring) {
@@ -1575,13 +1779,16 @@ qint64 AudioCache::reservedBytes(const Download* pExcept) const {
             // Its file has its whole size from the start: what is missing
             // counts
             const qint64 size = pProgressive->byteLength();
-            if (pDownload->phase == Download::Phase::Transferring && size > 0) {
+            if ((pDownload->phase == Download::Phase::Transferring || pDownload->paused) &&
+                    size > 0) {
                 reserved += std::max<qint64>(
                         0, size - pProgressive->downloadedRanges().coveredBytes());
             }
             continue;
         }
-        if (!pDownload->partOpen || pDownload->expected <= 0) {
+        // A paused download will write the rest of its file too
+        if ((!pDownload->partOpen && !pDownload->paused) || pDownload->expected <= 0 ||
+                pDownload->relativePath.isEmpty()) {
             continue;
         }
         // What is on the disk, rather than what came in: the worker may

@@ -229,6 +229,7 @@ ProgressiveDownload::ProgressiveDownload(Options options, QObject* parent)
     m_options.maxAttempts = std::max(1, m_options.maxAttempts);
     m_options.headBytes = std::max<qint64>(1, m_options.headBytes);
     m_options.tailBytes = std::max<qint64>(1, m_options.tailBytes);
+    m_connectionLimit = m_options.acquireConnection ? 1 : m_options.maxConnections;
     m_pShared->pOwner = this;
     m_pShared->path = m_options.path;
     m_pShared->byteLength = m_options.byteLength >= 0 ? m_options.byteLength : -1;
@@ -327,6 +328,10 @@ void ProgressiveDownload::pause() {
         m_pShared->state = State::Paused;
     }
     dropAll();
+    if (m_options.acquireConnection) {
+        // Whoever grants the connections takes them back with the pause
+        m_connectionLimit = 1;
+    }
     m_persistTimer.stop();
     m_unpersisted = false;
     emit rangesChanged();
@@ -365,12 +370,46 @@ void ProgressiveDownload::prioritize(qint64 offset) {
             pConnection->end = m_readHead;
         }
     }
-    if (static_cast<int>(m_connections.size()) >= m_options.maxConnections) {
+    // One more connection if there is one to spare; else the seek takes
+    // the farthest one
+    if (!mayOpenConnection()) {
         if (const ConnectionPtr pVictim = connectionToReplace(m_readHead)) {
             drop(pVictim);
         }
     }
     schedule();
+}
+
+void ProgressiveDownload::setConnectionLimit(int limit) {
+    DEBUG_ASSERT(isOwnerThread());
+    m_connectionLimit = std::clamp(limit, 1, m_options.maxConnections);
+    while (static_cast<int>(m_connections.size()) > m_connectionLimit) {
+        // The body connection farthest from the read head, else the one
+        // opened last: what it leaves is fetched again
+        ConnectionPtr pShed = connectionToReplace(m_readHead);
+        if (!pShed) {
+            pShed = m_connections.back();
+        }
+        drop(pShed);
+    }
+    schedule();
+}
+
+void ProgressiveDownload::offerConnection() {
+    DEBUG_ASSERT(isOwnerThread());
+    schedule();
+}
+
+bool ProgressiveDownload::mayOpenConnection() {
+    if (static_cast<int>(m_connections.size()) < m_connectionLimit) {
+        return true;
+    }
+    if (!m_options.acquireConnection || m_connectionLimit >= m_options.maxConnections ||
+            !m_options.acquireConnection()) {
+        return false;
+    }
+    ++m_connectionLimit;
+    return true;
 }
 
 ProgressiveDownload::WaitResult ProgressiveDownload::waitFor(
@@ -537,14 +576,19 @@ ProgressiveDownload::ConnectionPtr ProgressiveDownload::connectionToReplace(qint
 }
 
 void ProgressiveDownload::schedule() {
-    while (state() == State::Active && !m_finalizing &&
-            static_cast<int>(m_connections.size()) < m_options.maxConnections) {
+    while (state() == State::Active && !m_finalizing) {
         const auto part = nextPart();
-        if (!part) {
+        if (!part || !mayOpenConnection()) {
             break;
         }
         const bool suffix = part->first.start < 0;
         open(part->first, part->second, suffix);
+    }
+    const int connections = static_cast<int>(m_connections.size());
+    if (m_options.acquireConnection && m_connectionLimit > std::max(1, connections)) {
+        // Nothing more for the spare one: it goes back at once
+        m_connectionLimit = std::max(1, connections);
+        emit connectionReleased();
     }
     checkComplete();
 }

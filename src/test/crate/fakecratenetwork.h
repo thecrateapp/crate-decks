@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QSignalSpy>
 #include <QTcpSocket>
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <functional>
@@ -178,6 +179,8 @@ class FakeNetworkAccessManager : public QNetworkAccessManager {
     };
 
     QList<Sent> sent;
+    /// The most replies that were open at the same time.
+    int maxOpenReplies = 0;
 
     /// The last request. If none was sent, the test fails and a placeholder
     /// with a reply nobody listens to comes back, so that a red test fails
@@ -215,6 +218,7 @@ class FakeNetworkAccessManager : public QNetworkAccessManager {
                 request,
                 pOutgoingData ? pOutgoingData->readAll() : QByteArray(),
                 pReply});
+        maxOpenReplies = std::max(maxOpenReplies, static_cast<int>(openReplies().size()));
         return pReply;
     }
 

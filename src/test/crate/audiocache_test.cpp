@@ -338,19 +338,20 @@ TEST_F(AudioCacheTest, PrioritisesDeckOverPrefetch) {
     Outcome c(pCache->ensure(kServer, kUid3, Priority::OfflineSet, flacHints(1)));
     Outcome d(pCache->ensure(kServer, kUid4, Priority::Deck, flacHints(1)));
 
-    // Two downloads per server
+    // Two downloads per server: the deck's pauses the last prefetch for its
+    // own (plan F4b, decision 4b), which waits for its turn again
     ASSERT_TRUE(waitForRequests(2));
     QTest::qWait(50);
     ASSERT_EQ(2, m_network.sent.size());
     EXPECT_TRUE(m_network.sent[0].request.url().path().contains(kUid1));
-    EXPECT_TRUE(m_network.sent[1].request.url().path().contains(kUid2));
+    EXPECT_TRUE(m_network.sent[1].request.url().path().contains(kUid4));
     EXPECT_EQ(2, pCache->usage().activeDownloads);
     EXPECT_EQ(2, pCache->usage().queuedDownloads);
     replyOf(0)->respond(200, QByteArrayLiteral("a"), audioHeaders(1));
 
     ASSERT_TRUE(waitForRequests(3));
-    EXPECT_TRUE(m_network.sent[2].request.url().path().contains(kUid4));
-    replyOf(1)->respond(200, QByteArrayLiteral("b"), audioHeaders(1));
+    EXPECT_TRUE(m_network.sent[2].request.url().path().contains(kUid2));
+    replyOf(1)->respond(200, QByteArrayLiteral("d"), audioHeaders(1));
     ASSERT_TRUE(waitForRequests(4));
     EXPECT_TRUE(m_network.sent[3].request.url().path().contains(kUid3));
 }

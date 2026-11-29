@@ -174,8 +174,17 @@ class CacheTicket : public QObject {
 /// Authorization header, into `<cache>/<server_id>/<uid[0:2]>/<uid>.<ext>`
 /// (cachepaths.h):
 /// - Downloads wait in a queue by Priority, then by order of arrival; each
-///   server has at most Options::maxDownloadsPerServer at the same time.
-///   Asking again for a track that is on its way shares its download.
+///   server sees at most Options::maxDownloadsPerServer stream connections
+///   of ours at the same time (plan F4b, decision 4a). A full download
+///   takes one; a progressive download one, and a second only while it is
+///   free: a waiting download of Auto DJ or a deck takes it back, and so
+///   does, unless the progressive download serves a deck, any waiting
+///   download. A download for a deck, full or progressive, that finds no
+///   connection free pauses a download of an offline set or the prefetch
+///   (decision 4b), the lowest first: it waits for its turn again with its
+///   part file or ranges, and never fails for it. It never pauses one of
+///   Auto DJ or a deck. Asking again for a track that is on its way shares
+///   its download.
 /// - The body goes to `<path>.part`, then a length check against
 ///   Content-Length (or `byte_length`), then an atomic rename. A download
 ///   that stops leaves its part file, and the next one resumes it with
@@ -189,7 +198,8 @@ class CacheTicket : public QObject {
 ///   can take the cache over its limit, but never below the free space,
 ///   which fails the download instead. What the other downloads under way
 ///   still have to write counts as taken for both, so that two at once
-///   never break the free space between them.
+///   never break the free space between them; also for a download paused
+///   for a deck, which will go on.
 /// - The index (`<cache>/index.sqlite`, AudioCacheIndex) and every file
 ///   operation run on a worker thread of its own; the main thread only
 ///   hands over the chunks that arrive. At start the index is matched with
@@ -234,6 +244,9 @@ class AudioCache : public QObject {
         /// The head and the tail a progressive download fetches first.
         qint64 progressiveHeadBytes = ProgressiveDownload::kHeadBytes;
         qint64 progressiveTailBytes = ProgressiveDownload::kTailBytes;
+        /// How close ahead of a progressive download's connection a seek is
+        /// served by it (ProgressiveDownload::Options::nearBytes).
+        qint64 progressiveNearBytes = ProgressiveDownload::kNearBytes;
     };
 
     /// `<the app's cache location>/crate-audio`, e.g.
@@ -362,8 +375,28 @@ class AudioCache : public QObject {
 
     void resolve(CacheTicket* pTicket);
     void detach(CacheTicket* pTicket);
+    /// Starts what may start, by priority, within the cap of each server.
     void pump();
-    int activeDownloads(const QString& serverId) const;
+    void pumpServer(const QString& serverId);
+    /// pump() once the current event is handled.
+    void schedulePump();
+    /// The stream connections the downloads under way of a server hold: one
+    /// each, or what a progressive download was granted.
+    int connectionsOf(const QString& serverId) const;
+    /// Whether the progressive download may open one more connection
+    /// (ProgressiveDownload::Options::acquireConnection).
+    bool grantConnection(const DownloadPtr& pDownload) const;
+    /// Takes a second connection back from a progressive download of the
+    /// server, for a download of Auto DJ or a deck. Returns whether one was.
+    bool reclaimConnection(const QString& serverId);
+    /// Pauses the download of an offline set or the prefetch under way on
+    /// the server, the lowest first, for a download that serves a deck.
+    /// Returns whether one was.
+    bool pauseBackgroundDownload(const QString& serverId);
+    /// Offers the free connections of the server to its progressive
+    /// downloads.
+    void offerConnections(const QString& serverId);
+    bool isListed(const DownloadPtr& pDownload) const;
     void start(const DownloadPtr& pDownload);
     /// Makes the download a progressive one that writes `relativePath`.
     void makeProgressive(const DownloadPtr& pDownload, const QString& relativePath);
@@ -402,7 +435,8 @@ class AudioCache : public QObject {
     bool makeRoom(qint64 incomingBytes, const Download* pFor = nullptr);
     /// What the downloads writing their part files, but `pExcept`, still
     /// have to write: the size they announced less their part file. Each
-    /// gives its share back as it ends, fails or stops.
+    /// gives its share back as it ends, fails or stops, but not while it is
+    /// paused for a deck.
     qint64 reservedBytes(const Download* pExcept) const;
     /// Whether a pin keeps the file: one of its own, or a session pin.
     bool isKept(const Key& key, const CacheEntry& entry) const;
@@ -429,6 +463,7 @@ class AudioCache : public QObject {
     /// also for a track the cache does not have.
     QHash<Key, QStringList> m_sessionPins;
     quint64 m_nextDownloadId = 1;
+    bool m_pumpScheduled = false;
 };
 
 } // namespace crate::cache
