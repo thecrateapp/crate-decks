@@ -366,6 +366,65 @@ class ProgressiveDownloadTest : public testing::Test {
         return static_cast<int>(m_network.openReplies().size());
     }
 
+    bool waitForPartSize(const QString& uid, qint64 size) const {
+        return QTest::qWaitFor(
+                [&] {
+                    return QFileInfo(finalPath(uid) + QStringLiteral(".part")).size() == size;
+                },
+                kWaitMs);
+    }
+
+    /// Two background downloads under way, which take both connections to
+    /// the server: an offline set's of kUid2, with 150 bytes in its part
+    /// file, then a prefetch of kUid3, with 0. Returns their requests.
+    std::pair<int, int> startBackgroundDownloads(AudioCache* pCache,
+            CacheTicket** ppOffline,
+            CacheTicket** ppPrefetch) {
+        *ppOffline = pCache->ensure(kServer, kUid2, Priority::OfflineSet, flacHints(kSize));
+        const int offline = waitForRequestOf(kUid2);
+        EXPECT_LE(0, offline);
+        m_server.answer(offline);
+        m_server.send(offline, 150);
+        EXPECT_TRUE(waitForPartSize(kUid2, 150));
+        *ppPrefetch = pCache->ensure(kServer, kUid3, Priority::Prefetch, flacHints(kSize));
+        const int prefetch = waitForRequestOf(kUid3);
+        EXPECT_LE(0, prefetch);
+        m_server.answer(prefetch);
+        EXPECT_TRUE(QTest::qWaitFor(
+                [&] { return pCache->trackState(kServer, kUid3).bytesTotal == kSize; },
+                kWaitMs));
+        return {offline, prefetch};
+    }
+
+    /// A progressive download of kUid2 that no deck holds any more, only an
+    /// offline set's ticket, with [0, 250) and its tail, and a prefetch of
+    /// kUid3 (request 3): both connections are taken. The progressive
+    /// download's body is request 2.
+    void startBackgroundProgressiveDownload(AudioCache* pCache,
+            CacheTicket** ppOffline,
+            CacheTicket** ppPrefetch) {
+        *ppOffline = pCache->ensure(kServer, kUid2, Priority::OfflineSet, flacHints(kSize));
+        ASSERT_EQ(0, waitForRequestOf(kUid2));
+        m_server.answer(0);
+        m_server.send(0, 150);
+        ASSERT_TRUE(waitForPartSize(kUid2, 150));
+        std::shared_ptr<ProgressiveDownload> pDownload =
+                pCache->ensureProgressive(kServer, kUid2, flacHints(kSize));
+        ASSERT_NE(nullptr, pDownload);
+        ASSERT_TRUE(waitForRequests(3));
+        ASSERT_EQ(QByteArrayLiteral("bytes=900-999"), m_server.rangeOf(1));
+        ASSERT_EQ(QByteArrayLiteral("bytes=150-899"), m_server.rangeOf(2));
+        m_server.serve(1);
+        m_server.answer(2);
+        m_server.send(2, 100);
+        ASSERT_TRUE(waitForDownloaded(*pDownload, 150, 100));
+        // The deck lets go of it
+        pDownload.reset();
+        *ppPrefetch = pCache->ensure(kServer, kUid3, Priority::Prefetch, flacHints(kSize));
+        ASSERT_EQ(3, waitForRequestOf(kUid3));
+        m_server.answer(3);
+    }
+
     QTemporaryDir m_dir;
     FakeNetworkAccessManager m_network;
     FakeScheduler m_scheduler;
@@ -959,6 +1018,220 @@ TEST_F(ProgressiveDownloadTest, PrioritizeReusesTheOnlyConnectionWhenNoSlotIsFre
     EXPECT_TRUE(bytesOf(finalPath(kUid1), 0, kSize) == m_server.content);
     EXPECT_EQ(6, m_network.sent.size());
     EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
+// Plan F4b, decision 4b: a progressive download serves a deck, so with no
+// connection free it pauses a background download, the lowest first.
+TEST_F(ProgressiveDownloadTest, ProgressivePausesAnOfflineSetDownload) {
+    const auto pCache = makeCache();
+    CacheTicket* pOffline = nullptr;
+    CacheTicket* pPrefetch = nullptr;
+    const auto [offline, prefetch] = startBackgroundDownloads(pCache.get(), &pOffline, &pPrefetch);
+    ASSERT_FALSE(HasFailure());
+    QSignalSpy offlineFailed(pOffline, &CacheTicket::failed);
+    QSignalSpy prefetchFailed(pPrefetch, &CacheTicket::failed);
+
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+
+    const int head = waitForRequestOf(kUid1);
+    ASSERT_EQ(2, head);
+    EXPECT_EQ(QByteArrayLiteral("bytes=0-99"), m_server.rangeOf(head));
+    EXPECT_TRUE(m_server.wasAborted(offline));
+    EXPECT_FALSE(m_server.wasAborted(prefetch));
+    EXPECT_TRUE(staysAt(3));
+    EXPECT_EQ(2, openStreams());
+    // Paused, not cancelled: it waits for its turn and keeps its part file
+    QTest::qWait(30);
+    EXPECT_TRUE(offlineFailed.isEmpty());
+    EXPECT_TRUE(prefetchFailed.isEmpty());
+    EXPECT_EQ(TrackState::Kind::Queued, pCache->trackState(kServer, kUid2).kind);
+    EXPECT_EQ(TrackState::Kind::Downloading, pCache->trackState(kServer, kUid3).kind);
+    EXPECT_EQ(150, QFileInfo(finalPath(kUid2) + QStringLiteral(".part")).size());
+    EXPECT_EQ(2, pCache->usage().activeDownloads);
+    EXPECT_EQ(1, pCache->usage().queuedDownloads);
+}
+
+TEST_F(ProgressiveDownloadTest, PausedDownloadResumesFromItsRange) {
+    const auto pCache = makeCache();
+    CacheTicket* pOffline = nullptr;
+    CacheTicket* pPrefetch = nullptr;
+    const auto [offline, prefetch] = startBackgroundDownloads(pCache.get(), &pOffline, &pPrefetch);
+    ASSERT_FALSE(HasFailure());
+    QSignalSpy offlineReady(pOffline, &CacheTicket::ready);
+    QSignalSpy prefetchReady(pPrefetch, &CacheTicket::ready);
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+    QSignalSpy completed(pDownload.get(), &ProgressiveDownload::completed);
+
+    // The deck's download goes through its one connection
+    int request = waitForRequestOf(kUid1);
+    ASSERT_EQ(2, request);
+    m_server.serve(request);
+    request = waitForRequestOf(kUid1, request);
+    ASSERT_EQ(3, request);
+    m_server.serve(request);
+    request = waitForRequestOf(kUid1, request);
+    ASSERT_EQ(4, request);
+    m_server.serve(request);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !completed.isEmpty(); }, kWaitMs));
+
+    // Then the paused download goes on where it was
+    const int resumed = waitForRequestOf(kUid2, offline);
+    ASSERT_EQ(5, resumed);
+    EXPECT_EQ(QByteArrayLiteral("bytes=150-"), m_server.rangeOf(resumed));
+    EXPECT_EQ(kEtag1, m_server.ifRangeOf(resumed));
+    m_server.serve(resumed);
+    m_server.send(prefetch);
+
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !offlineReady.isEmpty(); }, kWaitMs));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !prefetchReady.isEmpty(); }, kWaitMs));
+    EXPECT_TRUE(bytesOf(finalPath(kUid2), 0, kSize) == m_server.content);
+    EXPECT_TRUE(bytesOf(finalPath(kUid3), 0, kSize) == m_server.content);
+    EXPECT_EQ(6, m_network.sent.size());
+    EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
+TEST_F(ProgressiveDownloadTest, ProgressiveNeverPausesAutoDjOrDeck) {
+    const auto pCache = makeCache();
+    CacheTicket* const pAutoDj =
+            pCache->ensure(kServer, kUid2, Priority::AutoDj, flacHints(kSize));
+    QSignalSpy autoDjReady(pAutoDj, &CacheTicket::ready);
+    const int autoDj = waitForRequestOf(kUid2);
+    ASSERT_LE(0, autoDj);
+    m_server.answer(autoDj);
+    CacheTicket* const pDeck = pCache->ensure(kServer, kUid3, Priority::Deck, flacHints(kSize));
+    QSignalSpy deckReady(pDeck, &CacheTicket::ready);
+    const int deck = waitForRequestOf(kUid3);
+    ASSERT_LE(0, deck);
+    m_server.answer(deck);
+
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+
+    // It waits for its turn
+    EXPECT_TRUE(staysAt(2));
+    EXPECT_FALSE(m_server.wasAborted(autoDj));
+    EXPECT_FALSE(m_server.wasAborted(deck));
+    EXPECT_EQ(TrackState::Kind::Queued, pCache->trackState(kServer, kUid1).kind);
+
+    m_server.send(autoDj);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !autoDjReady.isEmpty(); }, kWaitMs));
+    const int head = waitForRequestOf(kUid1);
+    ASSERT_EQ(2, head);
+    EXPECT_EQ(QByteArrayLiteral("bytes=0-99"), m_server.rangeOf(head));
+    EXPECT_FALSE(m_server.wasAborted(deck));
+    m_server.send(deck);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !deckReady.isEmpty(); }, kWaitMs));
+    EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
+// What a paused download still has to write stays taken (#26): the 2 GiB
+// floor holds once it resumes.
+TEST_F(ProgressiveDownloadTest, PausedDownloadKeepsItsReservation) {
+    // Room for the offline set's 850 bytes to come, the prefetch's 1000 and
+    // the deck's 1000, less one byte
+    m_pStorage->free = 2 * kGiB + 850 + kSize + kSize - 1;
+    const auto pCache = makeCache();
+    CacheTicket* pOffline = nullptr;
+    CacheTicket* pPrefetch = nullptr;
+    const auto [offline, prefetch] = startBackgroundDownloads(pCache.get(), &pOffline, &pPrefetch);
+    ASSERT_FALSE(HasFailure());
+    QSignalSpy offlineFailed(pOffline, &CacheTicket::failed);
+
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&] { return pDownload->state() == ProgressiveDownload::State::Failed; }, kWaitMs));
+    ASSERT_TRUE(pDownload->error().has_value());
+    EXPECT_EQ(Error::Kind::Storage, pDownload->error()->kind);
+    EXPECT_TRUE(m_server.wasAborted(offline));
+    // The paused download is not the one that pays: it goes on
+    const int resumed = waitForRequestOf(kUid2, offline);
+    ASSERT_LT(offline, resumed);
+    EXPECT_EQ(QByteArrayLiteral("bytes=150-"), m_server.rangeOf(resumed));
+    EXPECT_TRUE(offlineFailed.isEmpty());
+    EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
+// A progressive download that only an offline set waits for is a
+// background download too: paused, it keeps its ranges and its file.
+TEST_F(ProgressiveDownloadTest, PausedProgressiveDownloadGoesOnWhereItWas) {
+    const auto pCache = makeCache();
+    CacheTicket* pOffline = nullptr;
+    CacheTicket* pPrefetch = nullptr;
+    startBackgroundProgressiveDownload(pCache.get(), &pOffline, &pPrefetch);
+    ASSERT_FALSE(HasFailure());
+    QSignalSpy offlineReady(pOffline, &CacheTicket::ready);
+    QSignalSpy offlineFailed(pOffline, &CacheTicket::failed);
+    QSignalSpy prefetchReady(pPrefetch, &CacheTicket::ready);
+
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+    QSignalSpy completed(pDownload.get(), &ProgressiveDownload::completed);
+
+    int request = waitForRequestOf(kUid1);
+    ASSERT_EQ(4, request);
+    EXPECT_TRUE(m_server.wasAborted(2));
+    EXPECT_FALSE(m_server.wasAborted(3));
+    EXPECT_EQ(TrackState::Kind::Queued, pCache->trackState(kServer, kUid2).kind);
+    // Its file stays where its ticket waits for it
+    EXPECT_TRUE(QFileInfo::exists(finalPath(kUid2)));
+    m_server.serve(request);
+    request = waitForRequestOf(kUid1, request);
+    ASSERT_EQ(5, request);
+    m_server.serve(request);
+    request = waitForRequestOf(kUid1, request);
+    ASSERT_EQ(6, request);
+    m_server.serve(request);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !completed.isEmpty(); }, kWaitMs));
+
+    // Then only what it is missing
+    const int resumed = waitForRequestOf(kUid2, 2);
+    ASSERT_EQ(7, resumed);
+    EXPECT_EQ(QByteArrayLiteral("bytes=250-899"), m_server.rangeOf(resumed));
+    EXPECT_EQ(kEtag1, m_server.ifRangeOf(resumed));
+    m_server.serve(resumed);
+    m_server.send(3);
+
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !offlineReady.isEmpty(); }, kWaitMs));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !prefetchReady.isEmpty(); }, kWaitMs));
+    EXPECT_TRUE(offlineFailed.isEmpty());
+    EXPECT_TRUE(bytesOf(finalPath(kUid2), 0, kSize) == m_server.content);
+    EXPECT_EQ(8, m_network.sent.size());
+    EXPECT_EQ(2, m_network.maxOpenReplies);
+}
+
+TEST_F(ProgressiveDownloadTest, PausedProgressiveDownloadIsParkedWhenNobodyWaits) {
+    const auto pCache = makeCache();
+    CacheTicket* pOffline = nullptr;
+    CacheTicket* pPrefetch = nullptr;
+    startBackgroundProgressiveDownload(pCache.get(), &pOffline, &pPrefetch);
+    ASSERT_FALSE(HasFailure());
+    const std::shared_ptr<ProgressiveDownload> pDownload =
+            pCache->ensureProgressive(kServer, kUid1, flacHints(kSize));
+    ASSERT_NE(nullptr, pDownload);
+    ASSERT_EQ(4, waitForRequestOf(kUid1));
+    ASSERT_TRUE(m_server.wasAborted(2));
+
+    pOffline->cancel();
+
+    // Like any download nobody waits for: its incomplete file goes back to
+    // its part file
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&] {
+                return !QFileInfo::exists(finalPath(kUid2)) &&
+                        QFileInfo::exists(finalPath(kUid2) + QStringLiteral(".part"));
+            },
+            kWaitMs));
+    EXPECT_EQ(TrackState::Kind::None, pCache->trackState(kServer, kUid2).kind);
+    EXPECT_TRUE(staysAt(5));
 }
 
 } // namespace

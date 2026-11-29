@@ -179,8 +179,11 @@ class CacheTicket : public QObject {
 ///   takes one; a progressive download one, and a second only while it is
 ///   free: a waiting download of Auto DJ or a deck takes it back, and so
 ///   does, unless the progressive download serves a deck, any waiting
-///   download. Asking again for a track that is on its way shares its
-///   download.
+///   download. A progressive download that serves a deck and finds no
+///   connection free pauses a download of an offline set or the prefetch
+///   (decision 4b), the lowest first: it waits for its turn again with its
+///   part file, and never fails for it. It never pauses one of Auto DJ or a
+///   deck. Asking again for a track that is on its way shares its download.
 /// - The body goes to `<path>.part`, then a length check against
 ///   Content-Length (or `byte_length`), then an atomic rename. A download
 ///   that stops leaves its part file, and the next one resumes it with
@@ -194,7 +197,8 @@ class CacheTicket : public QObject {
 ///   can take the cache over its limit, but never below the free space,
 ///   which fails the download instead. What the other downloads under way
 ///   still have to write counts as taken for both, so that two at once
-///   never break the free space between them.
+///   never break the free space between them; also for a download paused
+///   for a deck, which will go on.
 /// - The index (`<cache>/index.sqlite`, AudioCacheIndex) and every file
 ///   operation run on a worker thread of its own; the main thread only
 ///   hands over the chunks that arrive. At start the index is matched with
@@ -384,6 +388,10 @@ class AudioCache : public QObject {
     /// Takes a second connection back from a progressive download of the
     /// server, for a download of Auto DJ or a deck. Returns whether one was.
     bool reclaimConnection(const QString& serverId);
+    /// Pauses the download of an offline set or the prefetch under way on
+    /// the server, the lowest first, for a progressive download that serves
+    /// a deck. Returns whether one was.
+    bool pauseBackgroundDownload(const QString& serverId);
     /// Offers the free connections of the server to its progressive
     /// downloads.
     void offerConnections(const QString& serverId);
@@ -426,7 +434,8 @@ class AudioCache : public QObject {
     bool makeRoom(qint64 incomingBytes, const Download* pFor = nullptr);
     /// What the downloads writing their part files, but `pExcept`, still
     /// have to write: the size they announced less their part file. Each
-    /// gives its share back as it ends, fails or stops.
+    /// gives its share back as it ends, fails or stops, but not while it is
+    /// paused for a deck.
     qint64 reservedBytes(const Download* pExcept) const;
     /// Whether a pin keeps the file: one of its own, or a session pin.
     bool isKept(const Key& key, const CacheEntry& entry) const;
