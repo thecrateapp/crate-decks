@@ -37,6 +37,15 @@ bool isPlaying(const QString& group) {
     return pPlay && pPlay->get() > 0.0;
 }
 
+/// Presses play on the deck `group`, as its button does.
+void pressPlay(const QString& group) {
+    ControlObject* const pPlay = ControlObject::getControl(
+            ConfigKey(group, QStringLiteral("play")), ControlFlag::NoAssertIfMissing);
+    if (pPlay) {
+        pPlay->set(1.0);
+    }
+}
+
 /// Gives a library track whose file is not there yet what Crate knows of
 /// it; what the track has already stays.
 void fillInTags(Track* pTrack, const CrateTrackTags& tags) {
@@ -490,6 +499,12 @@ void CrateLoadCoordinator::finishLoad(
         kLogger.info() << "Not loading" << load.track.entityUid << "into the playing" << group;
         return;
     }
+    if (load.play && !load.progressivePath.isEmpty()) {
+        // Below the rule the engine would play it before its guard holds it
+        m_playOnLoad.insert(group, load.progressivePath);
+        emit loadTrackToPlayer(pTrack, group, false);
+        return;
+    }
     emit loadTrackToPlayer(pTrack, group, load.play);
 }
 
@@ -711,6 +726,8 @@ void CrateLoadCoordinator::loadSettled(const QString& path) {
 
 void CrateLoadCoordinator::onDeckTrackChanged(
         const QString& group, const TrackPointer& pNewTrack, const TrackPointer& pOldTrack) {
+    // A load and play is for the next track the deck gets, if it is its file
+    const QString playPath = m_playOnLoad.take(group);
     if (pOldTrack) {
         const QString oldPath = pOldTrack->getLocation();
         const auto it = m_reads.find(oldPath);
@@ -726,18 +743,22 @@ void CrateLoadCoordinator::onDeckTrackChanged(
     }
     const QString path = pNewTrack->getLocation();
     const auto it = m_reads.find(path);
-    if (it == m_reads.end()) {
-        return;
+    if (it != m_reads.end()) {
+        if (!it->groups.contains(group)) {
+            it->groups.insert(group);
+            it->loading = std::max(0, it->loading - 1);
+        }
+        if (m_pPlayback && it->audio &&
+                it->pDownload->state() != cache::ProgressiveDownload::State::Complete) {
+            m_pPlayback->attach(group,
+                    playback::WatchedDownload::of(
+                            it->pDownload, *it->audio, it->pRate));
+        }
     }
-    if (!it->groups.contains(group)) {
-        it->groups.insert(group);
-        it->loading = std::max(0, it->loading - 1);
-    }
-    if (m_pPlayback && it->audio &&
-            it->pDownload->state() != cache::ProgressiveDownload::State::Complete) {
-        m_pPlayback->attach(group,
-                playback::WatchedDownload::of(
-                        it->pDownload, *it->audio, it->pRate));
+    if (path == playPath) {
+        // After attach(): below the rule the engine refuses it and the guard
+        // asks; a download that completed meanwhile plays at once
+        pressPlay(group);
     }
 }
 
