@@ -698,7 +698,7 @@ Si F0/Q9 recomendó `library.cpp` en lugar de `ExternalTrackCollection`, se usa 
 - The cache's default directory is `QStandardPaths::CacheLocation/crate-audio`, which on Linux is `~/.cache/Crate/Crate Decks/crate-audio`.
 - 20 GiB is a soft limit: pinned tracks may exceed it, and LRU eviction removes only unpinned ones. 2 GiB free on the volume is a hard limit: a download that would break it fails with `Storage`.
 - Pins persist across restarts, because offline sets need them.
-- No prefetch preemption: a deck load has the highest priority in the queue, but it waits its turn behind the 2 downloads already running.
+- No prefetch preemption: a deck load has the highest priority in the queue, but it waits its turn behind the 2 downloads already running. *Changed on 2026-11-29 (see F4b, "Decided (Diego, 2026-11-29)"): a deck's download, full or progressive, now pauses an offline-set or prefetch download when no connection is free.*
 
 ### F4.C-PR2 · `crate::AnalysisImporter` y `ProfileStore`
 
@@ -792,6 +792,11 @@ Medir contra los presupuestos de §9 del diseño.
 - **4a · The cap counts stream connections, not downloads.** `Options::maxDownloadsPerServer` (2) caps the stream connections one Decks holds on a server. A full download takes one. A progressive download starts with one and takes a second only while one is free; otherwise `prioritize(offset)` moves its only connection (abort, reopen at the new offset).
 - **4b · A progressive download preempts background downloads by pausing them.** It serves a deck (`Priority::Deck`). With no connection free, it pauses an `OfflineSet` or `Prefetch` download under way, the lowest first ("Prewarm compatibles" is `Prefetch`, and so are stem jobs and the track menu's "Download"). The paused download keeps its `.part` or its ranges and goes on when a connection frees; it is never cancelled. `AutoDj` and `Deck` downloads are never paused. The 2 GiB floor and the in-flight reservation of #26 hold for paused downloads. This changes F4's "no preemption" (2026-11-11) for progressive downloads only.
 
+**Decided (Diego, 2026-11-29), answering the two questions left open by 4a and 4b:**
+
+1. **A full download for a deck pauses background downloads too.** A `Priority::Deck` download that is not progressive (progressive playback off, or a format it does not cover, such as MP3) pauses an `OfflineSet` or `Prefetch` download under way when no connection is free, exactly like a progressive one: the paused download keeps its `.part` or ranges and its reservation and goes on later; `AutoDj` and `Deck` downloads are never paused. F4's "no preemption" (2026-11-11) no longer holds for any deck download.
+2. **The order for a free connection stays as built:** first the waiting `Deck` and `AutoDj` downloads, then the second connection of a progressive download that serves a deck, then the waiting `OfflineSet` and `Prefetch` downloads.
+
 ### F4b.PR1 · `crate::ProgressiveDownload`
 
 | Fichero | Contenido |
@@ -828,16 +833,11 @@ Medir contra los presupuestos de §9 del diseño.
 
 - **Who gets a free connection.** First the downloads of a deck or Auto DJ that wait for their first connection, by priority and order of arrival; then the second connection of a progressive download that serves a deck; then the other waiting downloads (offline sets and the prefetch, paused ones among them). A waiting deck or Auto DJ download also takes a second connection back from a progressive download. In practice the second connection is short-lived: once the head and the tail are in, one connection fetches the rest from the read head, and the second is only used again after a seek leaves a gap.
 - **What a progressive download asks for.** It starts with one connection and asks the cache (`ProgressiveDownload::Options::acquireConnection`) before it opens another one. A connection it no longer needs goes back at once (`connectionReleased()`), and the cache can take one back (`setConnectionLimit()`). Used on its own, without the cache, it keeps opening up to 2.
-- **Who pauses.** Only a progressive download with `Priority::Deck` that waits for its first connection; a second connection never pauses anything. A progressive download that only an offline set or the prefetch waits for (its deck let go of it) is a background download and can be paused too. When the last deck handle goes, the download's priority drops to that of the tickets that wait for it (before, it kept `Deck`).
+- **Who pauses.** A download with `Priority::Deck`, full or progressive, that waits for its first connection; a second connection never pauses anything. A progressive download that only an offline set or the prefetch waits for (its deck let go of it) is a background download and can be paused too. When the last deck handle goes, the download's priority drops to that of the tickets that wait for it (before, it kept `Deck`).
 - **Paused.** A full download goes back to the queue with its part file and resumes with `Range` and `If-Range`; a progressive one keeps its ranges and its file at the final path while a ticket waits for it, and is parked to `.part` if nobody does. Both keep what they still have to write reserved.
-- **Tests** (`progressivedownload_test.cpp`): `NeverOpensMoreThanTwoStreamsPerServer`, `PrioritizeReusesTheOnlyConnectionWhenNoSlotIsFree`, `ProgressivePausesAnOfflineSetDownload`, `PausedDownloadResumesFromItsRange`, `ProgressiveNeverPausesAutoDjOrDeck`, `PausedDownloadKeepsItsReservation`, `PausedProgressiveDownloadGoesOnWhereItWas` and `PausedProgressiveDownloadIsParkedWhenNobodyWaits`, on a simulated network that records the most streams open at once.
+- **Tests** (`progressivedownload_test.cpp`): `NeverOpensMoreThanTwoStreamsPerServer`, `PrioritizeReusesTheOnlyConnectionWhenNoSlotIsFree`, `ProgressivePausesAnOfflineSetDownload`, `PausedDownloadResumesFromItsRange`, `ProgressiveNeverPausesAutoDjOrDeck`, `PausedDownloadKeepsItsReservation`, `PausedProgressiveDownloadGoesOnWhereItWas`, `PausedProgressiveDownloadIsParkedWhenNobodyWaits`, `FullDeckDownloadPausesAPrefetchDownload` and `FullDeckDownloadNeverPausesAutoDj`, on a simulated network that records the most streams open at once.
 
-**Open (for Diego, before or during F4b.PR2):**
-
-1. A full download with `Priority::Deck` (a load with progressive playback off, or a format it does not cover, such as MP3) still waits behind two background downloads, as F4 decided. Should it pause them too, like a progressive one? It would be the same code path; it is not done.
-2. The second connection of a progressive download that serves a deck goes before waiting offline-set and prefetch downloads, and after waiting Auto DJ and deck downloads. Confirm this order, or make the second connection wait for every queued download.
-
-**Server (read, not changed).** The stream endpoint answers with Starlette's `FileResponse` (1.10.0 in the dev images): `206` with `Content-Range` and `Content-Length` for a single range, suffix ranges `bytes=-N`, a strong ETag (an MD5 of mtime and size), `If-Range` compared with the ETag or `Last-Modified` and the whole file (`200`) if it does not match, and `416` with `bytes */<size>` past the end. Nothing is missing for PR1. `app/requirements-api.txt` pins only `fastapi>=0.115`; Range support in `FileResponse` needs Starlette 0.39 or newer, which a pin in the monorepo would guarantee.
+`AudioCacheTest.PrioritisesDeckOverPrefetch` (F4) asserted that a deck's download waits behind two prefetches; it now asserts that it pauses the last one, which comes next.
 
 ### F4b.PR2 · `SoundSourceCrateProgressive`
 
