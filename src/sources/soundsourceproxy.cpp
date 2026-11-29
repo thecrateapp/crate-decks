@@ -636,7 +636,8 @@ inline bool shouldImportSeratoTagsFromSource(
 
 SoundSourceProxy::UpdateTrackFromSourceResult SoundSourceProxy::updateTrackFromSource(
         UpdateTrackFromSourceMode mode,
-        const SyncTrackMetadataParams& syncParams) {
+        const SyncTrackMetadataParams& syncParams,
+        UpdateTrackFromSourceCover cover) {
     DEBUG_ASSERT(m_pTrack);
 
     if (getUrl().isEmpty()) {
@@ -696,7 +697,7 @@ SoundSourceProxy::UpdateTrackFromSourceResult SoundSourceProxy::updateTrackFromS
             shouldUpdateTrackMetadataFromSource(sourceSyncStatus, mode);
 
     // Decide if cover art needs to be re-imported
-    if (updateMetadataFromSource) {
+    if (updateMetadataFromSource && cover == UpdateTrackFromSourceCover::Import) {
         const auto coverInfo = m_pTrack->getCoverInfo();
         // Avoid replacing user selected cover art with guessed cover art!
         if (coverInfo.source == CoverInfo::USER_SELECTED &&
@@ -771,7 +772,7 @@ SoundSourceProxy::UpdateTrackFromSourceResult SoundSourceProxy::updateTrackFromS
         trackMetadata.refTrackInfo().refSeratoTags() = {};
     }
     if (sourceSyncStatus == mixxx::TrackRecord::SourceSyncStatus::Void) {
-        DEBUG_ASSERT(pCoverImg);
+        DEBUG_ASSERT(pCoverImg || cover == UpdateTrackFromSourceCover::Skip);
         if (kLogger.debugEnabled()) {
             kLogger.debug()
                     << "Initializing track metadata and embedded cover art from file"

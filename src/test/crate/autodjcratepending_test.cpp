@@ -273,6 +273,16 @@ class AutoDJCratePendingTest : public LibraryTest {
                 }
                 crate::library::readLibraryTrackFromFile(pTrack, SyncTrackMetadataParams());
             };
+            coordinatorOptions.readCover = [this](const TrackPointer& pTrack) {
+                {
+                    const QMutexLocker locker(&m_readMutex);
+                    m_coverOn.append(QThread::currentThread());
+                }
+                crate::library::readCoverFromFile(pTrack);
+            };
+            coordinatorOptions.trackOfFile = [this](const QString& path) {
+                return crate::library::addFileToLibrary(trackCollectionManager(), path);
+            };
         }
         m_pCoordinator = std::make_unique<crate::library::CrateLoadCoordinator>(
                 std::move(coordinatorOptions));
@@ -354,9 +364,10 @@ class AutoDJCratePendingTest : public LibraryTest {
 
     QTemporaryDir m_dir;
     QTemporaryDir m_cacheDir;
-    /// The threads readTrack ran on.
+    /// The threads readTrack and readCover ran on.
     QMutex m_readMutex;
     QList<QThread*> m_readOn;
+    QList<QThread*> m_coverOn;
     crate::test::FakeNetworkAccessManager m_network;
     crate::test::FakeScheduler m_scheduler;
     crate::test::FakeTokenSource m_tokens;
@@ -535,7 +546,8 @@ TEST_F(AutoDJCratePendingTest, SkipsQueuedUncachedTrackAfterTimeout) {
 // the cover on the main thread (TrackDAO::getTrackById(): 60-74 ms for the dev
 // stack's FLACs, G3 harness 2026-11-12), when Auto DJ's turn came. The file is
 // read on a worker as soon as it arrives instead (design §9: the main thread
-// never blocks over 16 ms), so the row has them before Auto DJ takes it.
+// never blocks over 16 ms), its tags first and then its cover, so the row has
+// them before Auto DJ takes it.
 TEST_F(AutoDJCratePendingTest, ReadsAQueuedUncachedTrackOnAWorkerWhenItsFileArrives) {
     makeCrate(true, true);
     const TrackId uncached = queueUncached(QStringLiteral("e1"));
@@ -564,6 +576,8 @@ TEST_F(AutoDJCratePendingTest, ReadsAQueuedUncachedTrackOnAWorkerWhenItsFileArri
         const QMutexLocker locker(&m_readMutex);
         ASSERT_EQ(1, m_readOn.size());
         EXPECT_NE(QThread::currentThread(), m_readOn.first());
+        ASSERT_EQ(1, m_coverOn.size());
+        EXPECT_NE(QThread::currentThread(), m_coverOn.first());
     }
     // Auto DJ's take finds it read
     const TrackPointer pTrack = trackCollectionManager()->getTrackById(uncached);

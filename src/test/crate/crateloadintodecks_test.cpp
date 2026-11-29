@@ -25,6 +25,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 #include "control/controlindicatortimer.h"
 #include "control/controlobject.h"
@@ -35,6 +36,7 @@
 #include "crate/db/crateserverschema.h"
 #include "crate/library/cratelibraryjson.h"
 #include "crate/library/cratelibrarystore.h"
+#include "crate/library/crateloadcoordinator.h"
 #include "database/mixxxdb.h"
 #include "effects/effectsmanager.h"
 #include "engine/channels/enginedeck.h"
@@ -793,8 +795,80 @@ TEST_F(CrateLoadIntoDecksLargeCoverTest, FirstLoadReadsTheFileOffTheMainThread) 
     const TrackPointer pTrack = m_pPlayerManager->getDeck(0)->getLoadedTrack();
     ASSERT_NE(nullptr, pTrack);
     EXPECT_TRUE(pTrack->getId().isValid());
-    // The cover was read, off the main thread
-    EXPECT_EQ(CoverInfo::METADATA, pTrack->getCoverInfo().type);
+    // The cover follows, read off the main thread
+    EXPECT_TRUE(QTest::qWaitFor(
+            [pTrack] { return pTrack->getCoverInfo().type == CoverInfo::METADATA; }, kWaitMs));
+}
+
+// The deck takes the track as soon as its tags are read: the embedded cover,
+// 70-390 ms for the dev stack's FLACs (G3, 2026-11-29), is read afterwards,
+// off the main thread, and the deck's cover widget, which follows the
+// track's coverArtUpdated(), shows it then.
+TEST_F(CrateLoadIntoDecksLargeCoverTest, FirstLoadDoesNotWaitForTheCover) {
+    const double importMs = importCostMs(m_audio);
+    ASSERT_GT(importMs, 2.0 * kStallBudgetMs) << "The cover is too small to tell: " << importMs;
+    CrateServerTrackModel* pModel = showPlaylistOnTheDecks();
+    ASSERT_NE(nullptr, pModel);
+    // The track's cover when it goes to the deck, and its cover updates
+    struct AtLoad {
+        std::optional<CoverInfo::Type> cover;
+        std::unique_ptr<QSignalSpy> pCoverUpdates;
+    };
+    const auto pAtLoad = std::make_shared<AtLoad>();
+    QObject::connect(m_pFeature->loadCoordinator(),
+            &crate::library::CrateLoadCoordinator::loadTrackToPlayer,
+            m_pFeature,
+            [pAtLoad](const TrackPointer& pTrack) {
+                pAtLoad->cover = pTrack->getCoverInfo().type;
+                pAtLoad->pCoverUpdates =
+                        std::make_unique<QSignalSpy>(pTrack.get(), &Track::coverArtUpdated);
+            });
+    loadFirstRowInto(pModel, kDeck1);
+    ASSERT_TRUE(serveDownload(QStringLiteral("e1")));
+
+    const double stallMs = longestStallUntil([] {},
+            [this] { return deckIsLoaded(kDeck1, QStringLiteral("e1")); });
+    ASSERT_GE(stallMs, 0.0) << "Deck 1 never loaded the track";
+    ASSERT_TRUE(pAtLoad->cover.has_value());
+    EXPECT_EQ(CoverInfo::NONE, *pAtLoad->cover) << "The deck waited for the cover";
+    TrackPointer pTrack = m_pPlayerManager->getDeck(0)->getLoadedTrack();
+    ASSERT_NE(nullptr, pTrack);
+    // The cover follows, never on the main thread
+    const double coverStallMs = longestStallUntil([] {},
+            [pTrack] { return pTrack->getCoverInfo().type == CoverInfo::METADATA; });
+    ASSERT_GE(coverStallMs, 0.0) << "The cover never came";
+    EXPECT_LT(std::max(stallMs, coverStallMs), importMs / 2.0)
+            << "The main thread blocked " << std::max(stallMs, coverStallMs)
+            << " ms; the import takes " << importMs << " ms";
+    EXPECT_EQ(CoverInfo::GUESSED, pTrack->getCoverInfo().source);
+    ASSERT_NE(nullptr, pAtLoad->pCoverUpdates);
+    EXPECT_TRUE(QTest::qWaitFor(
+            [pAtLoad] { return !pAtLoad->pCoverUpdates->isEmpty(); }, kWaitMs));
+
+    // The library row has it once the deck lets go of the track
+    const TrackId trackId = pTrack->getId();
+    pAtLoad->pCoverUpdates.reset();
+    pTrack.reset();
+    // As in TrackInADeckSurvivesClearCacheAndALowerLimit: the engine takes in
+    // the chunks read for the track before the eject
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < 600) {
+        m_pEngine->process(1024);
+        QTest::qWait(10);
+    }
+    ControlObject::set(ConfigKey(kDeck1, QStringLiteral("eject")), 1.0);
+    ControlObject::set(ConfigKey(kDeck1, QStringLiteral("eject")), 0.0);
+    EXPECT_TRUE(QTest::qWaitFor(
+            [this, trackId] {
+                m_pEngine->process(1024);
+                QSqlQuery query(dbConnection());
+                query.prepare(QStringLiteral("SELECT coverart_type FROM library WHERE id = :id"));
+                query.bindValue(QStringLiteral(":id"), trackId.toVariant());
+                return query.exec() && query.next() &&
+                        query.value(0).toInt() == static_cast<int>(CoverInfo::METADATA);
+            },
+            kWaitMs));
 }
 
 // A track cached before (a download, an offline set) whose file the library
@@ -842,7 +916,8 @@ TEST_F(CrateLoadIntoDecksLargeCoverTest, CachedTrackFirstLoadReadsTheFileOffTheM
             << " ms";
     const TrackPointer pTrack = m_pPlayerManager->getDeck(0)->getLoadedTrack();
     ASSERT_NE(nullptr, pTrack);
-    EXPECT_EQ(CoverInfo::METADATA, pTrack->getCoverInfo().type);
+    EXPECT_TRUE(QTest::qWaitFor(
+            [pTrack] { return pTrack->getCoverInfo().type == CoverInfo::METADATA; }, kWaitMs));
 }
 
 } // namespace

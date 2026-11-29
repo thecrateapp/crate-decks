@@ -762,8 +762,9 @@ void CrateServerFeature::startLoading() {
     CrateLoadCoordinator::Options options;
     options.pCache = m_pServers->audioCache();
     options.pConfig = m_pConfig;
+    // Only for files prepareTrack read, whose cover readCover reads
     options.trackOfFile = [pCollection](const QString& path) {
-        return pCollection->getOrAddTrack(TrackRef::fromFilePath(path));
+        return addFileToLibrary(pCollection, path);
     };
     options.trackIdsOfFiles = CrateLoadCoordinator::trackIdsOfFilesIn(pCollection);
     options.trackInLibrary = [pCollection](const QString& path) {
@@ -777,6 +778,7 @@ void CrateServerFeature::startLoading() {
     options.readTrack = [pConfig = m_pConfig](const TrackPointer& pTrack) {
         readLibraryTrackFromFile(pTrack, SyncTrackMetadataParams::readFromUserSettings(*pConfig));
     };
+    options.readCover = readCoverFromFile;
     options.trackById = [pCollection](TrackId trackId) {
         return pCollection->getTrackById(trackId);
     };

@@ -2,6 +2,8 @@
 
 #include <QSqlQuery>
 
+#include "library/coverart.h"
+#include "library/coverartutils.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "sources/soundsourceproxy.h"
@@ -17,7 +19,29 @@ namespace {
 
 const mixxx::Logger kLogger("crate::library::prepareTrackForLibrary");
 
+/// SoundSourceProxy::updateTrackFromSource() as TrackDAO calls it, without
+/// the embedded cover: readCoverFromFile() reads it.
+void readTagsFromFile(const TrackPointer& pTrack, const SyncTrackMetadataParams& params) {
+    SoundSourceProxy(pTrack).updateTrackFromSource(
+            SoundSourceProxy::UpdateTrackFromSourceMode::Once,
+            params,
+            SoundSourceProxy::UpdateTrackFromSourceCover::Skip);
+}
+
 } // namespace
+
+TrackPointer addFileToLibrary(TrackCollectionManager* pCollection, const QString& path) {
+    if (!pCollection) {
+        return TrackPointer();
+    }
+    // Adds the file as getOrAddTrack() does (TrackDAO::addTracksAddFile()),
+    // which reads nothing of a prepared track
+    const QList<TrackId> trackIds = pCollection->resolveTrackIdsFromLocations({path});
+    if (trackIds.size() != 1) {
+        return TrackPointer();
+    }
+    return pCollection->getTrackById(trackIds.first());
+}
 
 TrackPointer libraryTrackOfFile(TrackCollectionManager* pCollection, const QString& path) {
     if (!pCollection) {
@@ -69,9 +93,8 @@ TrackPointer prepareTrackForLibrary(const QString& path, const SyncTrackMetadata
         return pTrack;
     }
     // What TrackDAO::addTracksAddFile() reads before it adds the row; there
-    // it then only takes the tags it does not have
-    SoundSourceProxy(pTrack).updateTrackFromSource(
-            SoundSourceProxy::UpdateTrackFromSourceMode::Once, params);
+    // it then reads nothing more
+    readTagsFromFile(pTrack, params);
     return pTrack;
 }
 
@@ -80,8 +103,16 @@ void readLibraryTrackFromFile(const TrackPointer& pTrack, const SyncTrackMetadat
         return;
     }
     // The call of TrackDAO::getTrackById()
-    SoundSourceProxy(pTrack).updateTrackFromSource(
-            SoundSourceProxy::UpdateTrackFromSourceMode::Once, params);
+    readTagsFromFile(pTrack, params);
+}
+
+void readCoverFromFile(const TrackPointer& pTrack) {
+    // A track's cover is unknown until upstream has looked for it
+    if (!pTrack || pTrack->getCoverInfo().source != CoverInfo::UNKNOWN) {
+        return;
+    }
+    // What SoundSourceProxy::updateTrackFromSource() guesses
+    CoverInfoGuesser().guessAndSetCoverInfoForTrack(pTrack);
 }
 
 } // namespace crate::library
