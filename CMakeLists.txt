@@ -5387,6 +5387,8 @@ if(CRATE)
       src/crate/cache/progressiveregistry.cpp
       src/crate/cache/rangemap.cpp
       src/crate/playback/audiospan.cpp
+      src/crate/playback/progressiveguard.cpp
+      src/crate/playback/progressiveplayback.cpp
       src/crate/client/cratecapabilities.cpp
       src/crate/client/crateclient.cpp
       src/crate/client/crateserveraddress.cpp
@@ -5505,6 +5507,7 @@ if(CRATE)
         src/test/crate/progressiveregistry_test.cpp
         src/test/crate/rangemap_test.cpp
         src/test/crate/audiospan_test.cpp
+        src/test/crate/progressiveguard_test.cpp
         src/test/crate/cratecapabilities_test.cpp
         src/test/crate/crateclient_test.cpp
         src/test/crate/compatiblesmodel_test.cpp
