@@ -89,6 +89,11 @@ class CrateProgressiveLoadTest : public MixxxTest {
     CrateProgressiveLoadTest()
             : m_play1(ConfigKey(kDeck1, QStringLiteral("play"))),
               m_play2(ConfigKey(kDeck2, QStringLiteral("play"))),
+              // The guard's hook, which each deck's engine buffer creates
+              m_playInhibit1(ConfigKey(kDeck1, QStringLiteral("crate_play_inhibit"))),
+              m_playInhibit2(ConfigKey(kDeck2, QStringLiteral("crate_play_inhibit"))),
+              m_playHeld1(ConfigKey(kDeck1, QStringLiteral("crate_play_held")), false),
+              m_playHeld2(ConfigKey(kDeck2, QStringLiteral("crate_play_held")), false),
               m_duration1(ConfigKey(kDeck1, QStringLiteral("duration"))),
               m_position1(ConfigKey(kDeck1, QStringLiteral("playposition"))),
               // What PlayerInfo reads
@@ -237,6 +242,10 @@ class CrateProgressiveLoadTest : public MixxxTest {
     std::unique_ptr<crate::Client> m_pClient;
     ControlPushButton m_play1;
     ControlPushButton m_play2;
+    ControlObject m_playInhibit1;
+    ControlObject m_playInhibit2;
+    ControlObject m_playHeld1;
+    ControlObject m_playHeld2;
     ControlObject m_duration1;
     ControlObject m_position1;
     ControlObject m_crossfader;

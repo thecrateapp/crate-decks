@@ -189,6 +189,14 @@ EngineBuffer::EngineBuffer(const QString& group,
     m_pTrackLoaded = new ControlObject(ConfigKey(m_group, "track_loaded"), false);
     m_pTrackLoaded->setReadOnly();
 
+#ifdef __CRATE__
+    m_pCratePlayInhibit = std::make_unique<ControlObject>(
+            ConfigKey(m_group, QStringLiteral("crate_play_inhibit")));
+    // It does not ignore nops: each refused press is told
+    m_pCratePlayHeld = std::make_unique<ControlObject>(
+            ConfigKey(m_group, QStringLiteral("crate_play_held")), false);
+#endif
+
     // Quantization Controller for enabling and disabling the
     // quantization (alignment) of loop in/out positions and (hot)cues with
     // beats.
@@ -792,6 +800,16 @@ bool EngineBuffer::updateIndicatorsAndModifyPlay(bool newPlay, bool oldPlay) {
         // play not possible
         playPossible = false;
     }
+#ifdef __CRATE__
+    // Decks: play does not turn on while crate_play_inhibit is set. The deck
+    // stays paused and crate_play_held tells of the press. A deck that plays
+    // goes on, and a set while a track loads is for that track
+    if (playPossible && newPlay && !oldPlay && m_iTrackLoading.loadRelaxed() == 0 &&
+            m_pCratePlayInhibit->toBool()) {
+        newPlay = false;
+        m_pCratePlayHeld->set(1.0);
+    }
+#endif
 
     return m_pCueControl->updateIndicatorsAndModifyPlay(newPlay, oldPlay, playPossible);
 }
