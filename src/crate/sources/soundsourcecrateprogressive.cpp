@@ -64,6 +64,12 @@ mixxx::SoundSource::OpenResult SoundSourceCrateProgressive::tryOpen(
         // The download runs there: a read would never get its bytes
         return OpenResult::Aborted;
     }
+    if (!cache::hasReaderAbortScope()) {
+        // Stem jobs and exports take whole files only (plan F4b.PR3,
+        // decision 6): a thread that nobody can tell to stop waiting never
+        // reads a file still downloading
+        return OpenResult::Aborted;
+    }
     std::shared_ptr<cache::ProgressiveDownload> pDownload =
             m_pRegistry->find(getLocalFileName());
     if (!pDownload || pDownload->state() == cache::ProgressiveDownload::State::Complete) {

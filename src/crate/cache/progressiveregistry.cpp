@@ -84,6 +84,10 @@ bool isReaderAborted() {
     return pIsAborted && *pIsAborted && (*pIsAborted)();
 }
 
+bool hasReaderAbortScope() {
+    return tl_pIsAborted != nullptr;
+}
+
 void abortReaders() {
     s_readersAborted.store(true, std::memory_order_release);
 }

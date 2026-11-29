@@ -71,6 +71,10 @@ class ReaderAbortScope {
 /// Whether a read of the calling thread must stop waiting: its
 /// ReaderAbortScope says so, or abortReaders() was called.
 bool isReaderAborted();
+/// Whether the calling thread has a ReaderAbortScope: it reads for a deck
+/// or an analyzer, and stops waiting when it is told to. Only such a thread
+/// opens a file still downloading (plan F4b.PR3, decision 6).
+bool hasReaderAbortScope();
 /// The application quits (the start of CoreServices::finalize()): every
 /// read that waits for bytes stops, on every thread, from now on.
 void abortReaders();

@@ -20,9 +20,13 @@ namespace crate::sources {
 /// never waits.
 ///
 /// - It only opens a file that the ProgressiveRegistry names, while its
-///   download is not complete, and never on the main thread, which is where
-///   the download runs: else open() says OpenResult::Aborted and the next
-///   provider opens the file.
+///   download is not complete, and only on a thread that reads for a deck
+///   or an analyzer (crate::cache::ReaderAbortScope): never on the main
+///   thread, which is where the download runs, nor for stem jobs and
+///   exports, which take whole files only. Else open() says
+///   OpenResult::Aborted: the next provider opens a file that is not
+///   downloading, and SoundSourceProxy gives up on one that is (plan
+///   F4b.PR3, decisions 1 and 6).
 /// - Never a short read: a read of bytes that are not there waits, because
 ///   the deck's reader (CachingReaderWorker) shrinks the readable range of a
 ///   track for good after a short one. The size of the file (AVSEEK_SIZE) is
