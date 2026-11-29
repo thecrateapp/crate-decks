@@ -357,6 +357,10 @@ class CrateLoadCoordinator : public QObject {
     QHash<QString, ProgressiveRead> m_reads;
     /// By group; "" for the first stopped deck.
     QHash<QString, PendingLoad> m_pending;
+    /// The file of a progressive load and play, by group: the deck loads it
+    /// paused and play is pressed once the deck has it and its guard holds
+    /// it (onDeckTrackChanged()), so that it never sounds below the rule.
+    QHash<QString, QString> m_playOnLoad;
     quint64 m_lastWait = 0;
     /// By file.
     QHash<QString, Preparation> m_preparing;
