@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "crate/cache/audiocacheindex.h"
+#include "crate/cache/progressivedownload.h"
 #include "crate/client/crateresult.h"
 
 namespace crate {
@@ -194,6 +195,14 @@ class CacheTicket : public QObject {
 ///   hands over the chunks that arrive. At start the index is matched with
 ///   the files (AudioCacheIndex::reconcile()); requests made before that
 ///   wait for it.
+/// - A track can also be downloaded to be read while it comes in
+///   (ensureProgressive(), design D14): then a ProgressiveDownload fills
+///   the file at its final path, in the order the decoders need, and keeps
+///   its downloaded ranges in the index to resume. It is the track's only
+///   download: ensure() waits for it like for any other, and a download
+///   under way becomes progressive, keeping what it has. While nobody
+///   holds it or waits for it, an incomplete file is kept as its part file,
+///   so that a file at the final path is a complete one or one being read.
 class AudioCache : public QObject {
     Q_OBJECT
   public:
@@ -222,6 +231,9 @@ class AudioCache : public QObject {
         /// They count in the track's size for the limit and the free space,
         /// and go when it goes. Called on the cache's worker thread too.
         std::function<QStringList(const QString& trackPath)> companionsOf;
+        /// The head and the tail a progressive download fetches first.
+        qint64 progressiveHeadBytes = ProgressiveDownload::kHeadBytes;
+        qint64 progressiveTailBytes = ProgressiveDownload::kTailBytes;
     };
 
     /// `<the app's cache location>/crate-audio`, e.g.
@@ -245,6 +257,21 @@ class AudioCache : public QObject {
     CacheTicket* ensure(const QString& serverId,
             const QString& entityUid,
             Priority priority,
+            const TrackHints& hints = TrackHints());
+
+    /// Downloads the track so that it can be read while it comes in
+    /// (design D14), with the priority of a deck, and returns its download,
+    /// shared by every caller: a download of the track already under way
+    /// becomes this one, and ensure() of the track waits for it. The
+    /// download stops when the last of its handles goes and no ticket waits
+    /// for it; its file stays, to resume.
+    ///
+    /// nullptr if the cache is not loaded yet, for an id that cannot be part
+    /// of a path, if the track is cached (cachedPath()) or about to be, or
+    /// if neither the index nor `hints.format` names the file's extension:
+    /// then ensure() is the way.
+    std::shared_ptr<ProgressiveDownload> ensureProgressive(const QString& serverId,
+            const QString& entityUid,
             const TrackHints& hints = TrackHints());
 
     /// The complete file of a track, if the cache has it. Never starts a
@@ -338,6 +365,20 @@ class AudioCache : public QObject {
     void pump();
     int activeDownloads(const QString& serverId) const;
     void start(const DownloadPtr& pDownload);
+    /// Makes the download a progressive one that writes `relativePath`.
+    void makeProgressive(const DownloadPtr& pDownload, const QString& relativePath);
+    /// A handle to the progressive download for a caller: while any is
+    /// held, the download goes on.
+    std::shared_ptr<ProgressiveDownload> handleOf(const DownloadPtr& pDownload);
+    /// Brings back the file a progressive download resumes, then starts it.
+    void startProgressive(const DownloadPtr& pDownload);
+    void onProgressiveSize(const DownloadPtr& pDownload, qint64 byteLength);
+    void onProgressiveCompleted(const DownloadPtr& pDownload);
+    /// Keeps the ranges of a progressive download in the index.
+    void persistProgressive(const DownloadPtr& pDownload);
+    /// Moves the incomplete file of a progressive download back to its part
+    /// file, or deletes it if nothing of it is worth keeping.
+    void park(const DownloadPtr& pDownload);
     void request(const DownloadPtr& pDownload, qint64 offset);
     void onHeaders(const DownloadPtr& pDownload, Reply* pReply);
     void onBody(const DownloadPtr& pDownload, const QByteArray& chunk);

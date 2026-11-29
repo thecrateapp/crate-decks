@@ -33,7 +33,8 @@ struct CacheEntry {
     /// The track's `source_revision` when it was downloaded.
     QString sourceRevision;
     State state = State::Pending;
-    /// Downloaded ranges, for progressive playback (D14, F4b). Unused here.
+    /// The parts its file has (RangeMap::toString()) while a progressive
+    /// download (D14) fills it; empty otherwise.
     QString ranges;
     /// Why the entry may not be evicted; none if it may.
     QStringList pinnedReasons;
@@ -86,6 +87,8 @@ class AudioCacheIndex {
     /// - a pinned entry without a file stays, as Pending;
     /// - an entry that was Downloading when the app stopped becomes Pending
     ///   (its part file stays, to resume);
+    /// - the incomplete file of a progressive download (an entry with
+    ///   ranges that is not Ready) goes back to its part file;
     /// - a part file of the cache layout that no entry owns is deleted.
     /// Only `<server_id>/<xx>/` folders are looked into, and only part files
     /// are deleted: other files in the directory are never touched.

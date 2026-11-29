@@ -169,6 +169,14 @@ struct AudioCache::Download {
     /// Ignore any part file: the server's answer did not match it.
     bool restartFromZero = false;
     bool restartedFromZero = false;
+    /// Counts the starts: the answer of an older start's look for a part
+    /// file is ignored.
+    quint64 generation = 0;
+    /// A progressive download (D14) does the transfer instead.
+    std::shared_ptr<ProgressiveDownload> pProgressive;
+    /// The handles ensureProgressive() gave out: while any is held, the
+    /// download goes on without a ticket.
+    std::weak_ptr<ProgressiveDownload> handles;
 };
 
 CacheTicket::CacheTicket(AudioCache* pCache,
@@ -315,6 +323,20 @@ AudioCache::~AudioCache() {
     for (const DownloadPtr& pDownload : m_downloads) {
         dropReply(pDownload);
         closePart(pDownload);
+        if (const auto& pProgressive = pDownload->pProgressive) {
+            disconnect(pProgressive.get(), nullptr, this, nullptr);
+            if (pDownload->phase == Download::Phase::Transferring) {
+                persistProgressive(pDownload);
+                const auto it = m_entries.find(pDownload->key);
+                if (it != m_entries.end() && it->state == CacheEntry::State::Downloading) {
+                    it->state = CacheEntry::State::Pending;
+                    store(*it);
+                }
+                park(pDownload);
+            }
+            // Readers that still wait give up
+            pProgressive->fail(Error::cancelled());
+        }
     }
     m_downloads.clear();
     onWorker([](Worker& worker) {
@@ -429,8 +451,9 @@ void AudioCache::detach(CacheTicket* pTicket) {
         if (pDownload->tickets.removeIf(isTicket) == 0) {
             continue;
         }
-        if (!pDownload->tickets.isEmpty()) {
-            Priority priority = Priority::OfflineSet;
+        if (!pDownload->tickets.isEmpty() || !pDownload->handles.expired()) {
+            Priority priority = pDownload->handles.expired() ? Priority::OfflineSet
+                                                             : Priority::Deck;
             for (const QPointer<CacheTicket>& pOther : std::as_const(pDownload->tickets)) {
                 priority = std::max(priority, pOther->priority());
             }
@@ -478,7 +501,21 @@ void AudioCache::pump() {
 }
 
 void AudioCache::start(const DownloadPtr& pDownload) {
+    if (!pDownload->pProgressive) {
+        // The part file of a progressive download has its parts anywhere:
+        // only a progressive download resumes it
+        const auto entry = m_entries.constFind(pDownload->key);
+        if (entry != m_entries.cend() && !entry->ranges.isEmpty() && !entry->path.isEmpty() &&
+                entry->state != CacheEntry::State::Ready) {
+            makeProgressive(pDownload, entry->path);
+        }
+    }
+    if (pDownload->pProgressive) {
+        startProgressive(pDownload);
+        return;
+    }
     pDownload->phase = Download::Phase::Probing;
+    const quint64 generation = ++pDownload->generation;
     QString partPath;
     bool discard = pDownload->restartFromZero;
     const auto it = m_entries.constFind(pDownload->key);
@@ -502,12 +539,349 @@ void AudioCache::start(const DownloadPtr& pDownload) {
                 }
                 return QFileInfo(partPath).size();
             },
-            [this, weakDownload](qint64 offset) {
+            [this, weakDownload, generation](qint64 offset) {
                 const DownloadPtr pDownload = weakDownload.lock();
-                if (pDownload && pDownload->phase == Download::Phase::Probing) {
+                if (pDownload && pDownload->phase == Download::Phase::Probing &&
+                        pDownload->generation == generation && !pDownload->pProgressive) {
                     request(pDownload, offset);
                 }
             });
+}
+
+void AudioCache::makeProgressive(const DownloadPtr& pDownload, const QString& relativePath) {
+    pDownload->relativePath = relativePath;
+    ProgressiveDownload::Options options;
+    options.path = absolutePath(relativePath);
+    options.streamPath = kStreamPath.arg(pDownload->entityUid);
+    options.client = [this, serverId = pDownload->serverId]() -> Client* {
+        return m_options.clientFor ? m_options.clientFor(serverId) : nullptr;
+    };
+    options.byteLength = pDownload->hints.byteLength.value_or(-1);
+    options.headBytes = m_options.progressiveHeadBytes;
+    options.tailBytes = m_options.progressiveTailBytes;
+    // Without a parent: the handles may outlive the cache. It goes on the
+    // main thread, whichever thread drops it last
+    pDownload->pProgressive = std::shared_ptr<ProgressiveDownload>(
+            new ProgressiveDownload(options), [](ProgressiveDownload* pProgressive) {
+                pProgressive->deleteLater();
+            });
+    ProgressiveDownload* const pProgressive = pDownload->pProgressive.get();
+    const std::weak_ptr<Download> weakDownload = pDownload;
+    const auto active = [this, weakDownload]() -> DownloadPtr {
+        DownloadPtr pActive = weakDownload.lock();
+        if (!pActive ||
+                std::find(m_downloads.cbegin(), m_downloads.cend(), pActive) ==
+                        m_downloads.cend()) {
+            return nullptr;
+        }
+        return pActive;
+    };
+    connect(pProgressive, &ProgressiveDownload::sizeKnown, this, [this, active](qint64 size) {
+        if (const DownloadPtr pActive = active()) {
+            onProgressiveSize(pActive, size);
+        }
+    });
+    connect(pProgressive,
+            &ProgressiveDownload::progress,
+            this,
+            [this, active](qint64 bytesDownloaded, qint64 byteLength) {
+                const DownloadPtr pActive = active();
+                if (!pActive) {
+                    return;
+                }
+                pActive->offset = 0;
+                pActive->received = bytesDownloaded;
+                pActive->expected = byteLength;
+                const QList<QPointer<CacheTicket>> tickets = pActive->tickets;
+                for (const QPointer<CacheTicket>& pTicket : tickets) {
+                    if (pTicket) {
+                        emit pTicket->progress(bytesDownloaded, byteLength);
+                    }
+                }
+                emit trackChanged(pActive->serverId, pActive->entityUid);
+            });
+    connect(pProgressive, &ProgressiveDownload::rangesChanged, this, [this, active] {
+        if (const DownloadPtr pActive = active()) {
+            persistProgressive(pActive);
+        }
+    });
+    connect(pProgressive, &ProgressiveDownload::completed, this, [this, active] {
+        if (const DownloadPtr pActive = active()) {
+            onProgressiveCompleted(pActive);
+        }
+    });
+    connect(pProgressive,
+            &ProgressiveDownload::failed,
+            this,
+            [this, active](const Error& error) {
+                if (const DownloadPtr pActive = active()) {
+                    park(pActive);
+                    finish(pActive, error);
+                }
+            });
+    connect(pProgressive, &ProgressiveDownload::unused, this, [this, active] {
+        const DownloadPtr pActive = active();
+        if (pActive && pActive->handles.expired() && pActive->tickets.isEmpty() &&
+                pActive->phase != Download::Phase::Finalizing) {
+            stop(pActive);
+        }
+    });
+}
+
+std::shared_ptr<ProgressiveDownload> AudioCache::handleOf(const DownloadPtr& pDownload) {
+    if (std::shared_ptr<ProgressiveDownload> pHandle = pDownload->handles.lock()) {
+        return pHandle;
+    }
+    /// Shares the download while any handle is held, and tells it when the
+    /// last one goes, from whichever thread that is.
+    struct Holder {
+        std::shared_ptr<ProgressiveDownload> pProgressive;
+        ~Holder() {
+            if (ProgressiveDownload* const pRaw = pProgressive.get()) {
+                QMetaObject::invokeMethod(
+                        pRaw, [pRaw] { emit pRaw->unused(); }, Qt::QueuedConnection);
+            }
+        }
+    };
+    auto pHolder = std::make_shared<Holder>();
+    pHolder->pProgressive = pDownload->pProgressive;
+    std::shared_ptr<ProgressiveDownload> pHandle(pHolder, pHolder->pProgressive.get());
+    pDownload->handles = pHandle;
+    return pHandle;
+}
+
+std::shared_ptr<ProgressiveDownload> AudioCache::ensureProgressive(
+        const QString& serverId, const QString& entityUid, const TrackHints& hints) {
+    if (!m_loaded || !isSafePathId(serverId) || !isSafePathId(entityUid)) {
+        return nullptr;
+    }
+    const Key key = keyOf(serverId, entityUid);
+    const auto entry = m_entries.constFind(key);
+    // The file it writes: the one the index names, else by the format
+    QString relativePath;
+    if (entry != m_entries.cend() && !entry->path.isEmpty()) {
+        relativePath = entry->path;
+    } else {
+        const QString extension = extensionFor(hints.format, QByteArray());
+        if (!extension.isEmpty()) {
+            relativePath = relativeAudioPath(serverId, entityUid, extension);
+        }
+    }
+    for (const DownloadPtr& pDownload : m_downloads) {
+        if (pDownload->key != key) {
+            continue;
+        }
+        if (pDownload->pProgressive) {
+            pDownload->priority = Priority::Deck;
+            return handleOf(pDownload);
+        }
+        if (pDownload->phase == Download::Phase::Finalizing || relativePath.isEmpty()) {
+            return nullptr;
+        }
+        // The download under way becomes progressive, with what it has
+        if (pDownload->hints.byteLength.value_or(-1) < 0) {
+            pDownload->hints.byteLength = hints.byteLength;
+        }
+        pDownload->priority = Priority::Deck;
+        const bool underWay = pDownload->phase != Download::Phase::Queued;
+        dropReply(pDownload);
+        closePart(pDownload);
+        pDownload->offset = 0;
+        pDownload->received = 0;
+        makeProgressive(pDownload, relativePath);
+        std::shared_ptr<ProgressiveDownload> pHandle = handleOf(pDownload);
+        if (underWay) {
+            start(pDownload);
+        } else {
+            pump();
+        }
+        return pHandle;
+    }
+    if (entry != m_entries.cend() && entry->state == CacheEntry::State::Ready) {
+        const QString& wanted = hints.sourceRevision;
+        const bool current = wanted.isEmpty() || entry->sourceRevision.isEmpty() ||
+                wanted == entry->sourceRevision;
+        if (current && QFileInfo::exists(absolutePath(entry->path))) {
+            return nullptr;
+        }
+    }
+    if (relativePath.isEmpty()) {
+        return nullptr;
+    }
+    auto pDownload = std::make_shared<Download>();
+    pDownload->id = m_nextDownloadId++;
+    pDownload->serverId = serverId;
+    pDownload->entityUid = entityUid;
+    pDownload->key = key;
+    pDownload->priority = Priority::Deck;
+    pDownload->hints = hints;
+    makeProgressive(pDownload, relativePath);
+    std::shared_ptr<ProgressiveDownload> pHandle = handleOf(pDownload);
+    m_downloads.push_back(pDownload);
+    pump();
+    emit usageChanged();
+    emit trackChanged(serverId, entityUid);
+    return pHandle;
+}
+
+void AudioCache::startProgressive(const DownloadPtr& pDownload) {
+    pDownload->phase = Download::Phase::Probing;
+    const quint64 generation = ++pDownload->generation;
+    const QString path = absolutePath(pDownload->relativePath);
+    const QString partPath = partPathOf(path);
+    CacheEntry stored;
+    if (const auto it = m_entries.constFind(pDownload->key); it != m_entries.cend()) {
+        stored = it.value();
+    }
+    const QString& wanted = pDownload->hints.sourceRevision;
+    const bool revisionChanged = !wanted.isEmpty() &&
+            !stored.sourceRevision.isEmpty() && wanted != stored.sourceRevision;
+    // A complete file of another revision, or parts without the ETag they
+    // came with, are never resumed
+    const bool discard = pDownload->restartFromZero || stored.etag.isEmpty() || revisionChanged ||
+            stored.state == CacheEntry::State::Ready;
+    const QString ranges = stored.ranges;
+    const std::weak_ptr<Download> weakDownload = pDownload;
+    inWorker<std::optional<RangeMap>>(
+            [path, partPath, discard, ranges](Worker&) -> std::optional<RangeMap> {
+                if (discard) {
+                    QFile::remove(partPath);
+                    return std::nullopt;
+                }
+                std::optional<RangeMap> parsed = RangeMap::fromString(ranges);
+                if (QFileInfo(partPath).isFile()) {
+                    RangeMap map;
+                    if (parsed && !parsed->isEmpty()) {
+                        map = *parsed;
+                    } else {
+                        // The part file of a full download: its bytes from
+                        // the start
+                        map.add(0, QFileInfo(partPath).size());
+                    }
+                    // Back at its final path, where it is read
+                    QFile::remove(path);
+                    if (!QFile::rename(partPath, path)) {
+                        QFile::remove(partPath);
+                        return std::nullopt;
+                    }
+                    return map;
+                }
+                if (parsed && !parsed->isEmpty() && QFileInfo(path).isFile()) {
+                    return parsed;
+                }
+                return std::nullopt;
+            },
+            [this, weakDownload, generation, stored](const std::optional<RangeMap>& ranges) {
+                const DownloadPtr pDownload = weakDownload.lock();
+                if (!pDownload || pDownload->generation != generation ||
+                        pDownload->phase != Download::Phase::Probing) {
+                    return;
+                }
+                ProgressiveDownload::Resume resume;
+                CacheEntry& entry = entryOf(pDownload->serverId, pDownload->entityUid);
+                if (ranges) {
+                    resume.etag = stored.etag;
+                    resume.byteLength = stored.bytes > 0 ? stored.bytes : -1;
+                    resume.ranges = *ranges;
+                } else {
+                    entry.etag.clear();
+                    entry.ranges.clear();
+                    entry.sourceRevision = pDownload->hints.sourceRevision;
+                }
+                if (!entry.path.isEmpty() && entry.path != pDownload->relativePath) {
+                    pDownload->previousPath = entry.path;
+                }
+                entry.path = pDownload->relativePath;
+                // Not Ready from here on, so that it is never evicted
+                entry.state = CacheEntry::State::Downloading;
+                entry.lastUsedAtMs = now();
+                store(entry);
+                pDownload->phase = Download::Phase::Transferring;
+                pDownload->restartFromZero = false;
+                ++pDownload->attempts;
+                pDownload->pProgressive->start(resume);
+                emit usageChanged();
+                emit trackChanged(pDownload->serverId, pDownload->entityUid);
+            });
+}
+
+void AudioCache::onProgressiveSize(const DownloadPtr& pDownload, qint64 byteLength) {
+    pDownload->expected = byteLength;
+    CacheEntry& entry = entryOf(pDownload->serverId, pDownload->entityUid);
+    entry.bytes = byteLength;
+    store(entry);
+    // What it still has to write must fit, like any download
+    const qint64 missing =
+            byteLength - pDownload->pProgressive->downloadedRanges().coveredBytes();
+    if (!makeRoom(std::max<qint64>(0, missing), pDownload.get())) {
+        pDownload->pProgressive->fail(Error::storage(
+                QStringLiteral("Not enough free space for the track on the cache's disk")));
+    }
+}
+
+void AudioCache::onProgressiveCompleted(const DownloadPtr& pDownload) {
+    pDownload->phase = Download::Phase::Finalizing;
+    const ProgressiveDownload::Resume resume = pDownload->pProgressive->resumeState();
+    CacheEntry& entry = entryOf(pDownload->serverId, pDownload->entityUid);
+    entry.state = CacheEntry::State::Ready;
+    entry.path = pDownload->relativePath;
+    entry.bytes = resume.byteLength;
+    entry.etag = resume.etag;
+    entry.ranges.clear();
+    entry.companionBytes = m_options.companionsOf
+            ? companionBytesOf(m_options.companionsOf, absolutePath(entry.path))
+            : 0;
+    entry.lastUsedAtMs = now();
+    store(entry);
+    const QString previousPath = pDownload->previousPath.isEmpty() ||
+                    pDownload->previousPath == pDownload->relativePath
+            ? QString()
+            : absolutePath(pDownload->previousPath);
+    if (!previousPath.isEmpty()) {
+        onWorker([previousPath](Worker&) { QFile::remove(previousPath); });
+    }
+    finish(pDownload, std::nullopt);
+}
+
+void AudioCache::persistProgressive(const DownloadPtr& pDownload) {
+    const ProgressiveDownload::Resume resume = pDownload->pProgressive->resumeState();
+    CacheEntry& entry = entryOf(pDownload->serverId, pDownload->entityUid);
+    if (entry.state == CacheEntry::State::Ready) {
+        return;
+    }
+    entry.etag = resume.etag;
+    entry.ranges = resume.ranges.toString();
+    if (resume.byteLength >= 0) {
+        entry.bytes = resume.byteLength;
+    }
+    store(entry);
+}
+
+void AudioCache::park(const DownloadPtr& pDownload) {
+    if (pDownload->relativePath.isEmpty()) {
+        return;
+    }
+    const auto it = m_entries.constFind(pDownload->key);
+    if (it != m_entries.cend() && it->state == CacheEntry::State::Ready) {
+        return;
+    }
+    const bool worthKeeping = it != m_entries.cend() && !it->ranges.isEmpty() &&
+            !it->etag.isEmpty();
+    const QString path = absolutePath(pDownload->relativePath);
+    // Where an open file cannot be renamed, it stays where it is, and the
+    // next start parks it (AudioCacheIndex::reconcile())
+    onWorker([path, worthKeeping](Worker&) {
+        const QString partPath = partPathOf(path);
+        if (!worthKeeping) {
+            QFile::remove(path);
+            QFile::remove(partPath);
+            return;
+        }
+        QFile::remove(partPath);
+        if (!QFile::rename(path, partPath)) {
+            kLogger.warning() << "Cannot move the incomplete" << path << "to its part file";
+        }
+    });
 }
 
 void AudioCache::request(const DownloadPtr& pDownload, qint64 offset) {
@@ -834,10 +1208,21 @@ void AudioCache::finish(const DownloadPtr& pDownload, const std::optional<Error>
 void AudioCache::stop(const DownloadPtr& pDownload) {
     dropReply(pDownload);
     closePart(pDownload);
+    const bool transferring = pDownload->phase == Download::Phase::Transferring;
+    if (const auto& pProgressive = pDownload->pProgressive) {
+        disconnect(pProgressive.get(), nullptr, this, nullptr);
+        if (transferring) {
+            pProgressive->pause();
+            persistProgressive(pDownload);
+        }
+    }
     const auto it = m_entries.find(pDownload->key);
     if (it != m_entries.end() && it->state == CacheEntry::State::Downloading) {
         it->state = CacheEntry::State::Pending;
         store(*it);
+    }
+    if (pDownload->pProgressive && transferring) {
+        park(pDownload);
     }
     const QString serverId = pDownload->serverId;
     const QString entityUid = pDownload->entityUid;
@@ -1183,7 +1568,20 @@ int AudioCache::clear() {
 qint64 AudioCache::reservedBytes(const Download* pExcept) const {
     qint64 reserved = 0;
     for (const DownloadPtr& pDownload : m_downloads) {
-        if (pDownload.get() == pExcept || !pDownload->partOpen || pDownload->expected <= 0) {
+        if (pDownload.get() == pExcept) {
+            continue;
+        }
+        if (const auto& pProgressive = pDownload->pProgressive) {
+            // Its file has its whole size from the start: what is missing
+            // counts
+            const qint64 size = pProgressive->byteLength();
+            if (pDownload->phase == Download::Phase::Transferring && size > 0) {
+                reserved += std::max<qint64>(
+                        0, size - pProgressive->downloadedRanges().coveredBytes());
+            }
+            continue;
+        }
+        if (!pDownload->partOpen || pDownload->expected <= 0) {
             continue;
         }
         // What is on the disk, rather than what came in: the worker may
