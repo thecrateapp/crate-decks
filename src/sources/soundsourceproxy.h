@@ -146,6 +146,16 @@ class SoundSourceProxy {
         Always,
     };
 
+    /// Whether updateTrackFromSource() imports the embedded cover image
+    /// along with the metadata.
+    enum class UpdateTrackFromSourceCover {
+        Import,
+        /// Decoding and hashing an embedded cover can take far longer than
+        /// the tags. The caller guesses the cover afterwards, with
+        /// CoverInfoGuesser::guessAndSetCoverInfoForTrack().
+        Skip,
+    };
+
     enum class UpdateTrackFromSourceResult {
         NotUpdated,
         MetadataImportFailed,
@@ -177,7 +187,8 @@ class SoundSourceProxy {
     /// Returns true if the track has been modified and false otherwise.
     UpdateTrackFromSourceResult updateTrackFromSource(
             UpdateTrackFromSourceMode mode,
-            const SyncTrackMetadataParams& syncParams);
+            const SyncTrackMetadataParams& syncParams,
+            UpdateTrackFromSourceCover cover = UpdateTrackFromSourceCover::Import);
 
     /// Opening the audio source through the proxy will update the
     /// audio properties of the corresponding track object. Returns
