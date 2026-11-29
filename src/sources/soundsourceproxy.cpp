@@ -39,8 +39,11 @@
 #ifdef __STEM__
 #include "sources/soundsourcestem.h"
 #endif
-#if defined(__CRATE__) && defined(__FFMPEG__)
+#ifdef __CRATE__
+#include "crate/cache/progressiveregistry.h"
+#ifdef __FFMPEG__
 #include "crate/sources/soundsourcecrateprogressive.h"
+#endif
 #endif
 
 #include "library/coverartutils.h"
@@ -653,6 +656,13 @@ SoundSourceProxy::UpdateTrackFromSourceResult SoundSourceProxy::updateTrackFromS
         // Silently skip tracks without a corresponding file
         return UpdateTrackFromSourceResult::NotUpdated;
     }
+#ifdef __CRATE__
+    // Decks (D14): a file still downloading is not whole, and its metadata
+    // comes from the Crate server
+    if (crate::cache::ProgressiveRegistry::instance().isDownloading(getUrl().toLocalFile())) {
+        return UpdateTrackFromSourceResult::NotUpdated;
+    }
+#endif
     if (!m_pSoundSource) {
         kLogger.warning()
                 << "Unable to update track from unsupported file type"
