@@ -538,7 +538,7 @@ Todas siguen las reglas del monorepo:
 | GU2 | Cuando se cumplan los criterios de §14.4, nunca antes de la primera release | Si se migra a QML y con qué base |
 | G2 | Tras F2 | Contrato de autenticación del cliente `decks` (S1 y S2) antes de desplegarlo en el servidor. **Cerrado (2026-11-04):** S1 y S2 desplegados en Crate 3.2.0 |
 | G3 | Tras F4 | Experiencia de carga y caché en un set real. Decided (Diego, 2026-11-11): the session also runs F0.4 Q3 and Q5 (which grid fits the music, on the waveform) and Q10 (LAN download-and-load times); §9's budgets are measured automatically before the session and handed to Diego with a checklist |
-| G3b | Tras F4b, con el dato de F0 Q10 en WAN | Si la reproducción progresiva (D14) va activada por defecto. Construirla ya lo decidió G0 |
+| G3b | Tras F4b, con el dato de F0 Q10 en WAN | Si la reproducción progresiva (D14) va activada por defecto. Construirla ya lo decidió G0. **Cerrado (Diego, 2026-11-29):** queda como preferencia, apagada por defecto; mientras suena un deck hay tiempo de sobra para descargar el siguiente tema, y el prefetch ya lo adelanta |
 | G4 | Tras F6 | Calidad de las transiciones de Smart Mix en los decks frente a Android. Decided (Diego, 2026-11-10): automatic metrics on rendered transitions (beat phase in the overlap, voice on voice, EBU R128 level jumps) and the deviation CSVs instead of a listening test |
 | G4b | Tras F6b | Decided (Diego, 2026-11-10): after SG3's no-go, planner v3 in Decks checked with the same automatic metrics (v2 against v3 over the same pairs, and Decks' limit check against the server's `limit_violations`). The booth test with the AI refinement no longer applies |
 | G5 | Tras F8 | Contrato de cues y correcciones (S7) |
