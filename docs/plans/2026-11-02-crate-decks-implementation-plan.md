@@ -785,6 +785,8 @@ Medir contra los presupuestos de §9 del diseño.
 
 **Se construye** (G0): es una preferencia del usuario y empieza tras G3, cuando la caché de F4 existe. Corre en paralelo con F5 y F6 y tiene que estar cerrada antes de F9. G3b, al terminar F4b, decide con el dato de F0 Q10 en WAN si va activada por defecto.
 
+**Decided (Diego, 2026-11-29):** F4b starts before the G3 session; G3's automatic measurements are redone on current main in parallel.
+
 ### F4b.PR1 · `crate::ProgressiveDownload`
 
 | Fichero | Contenido |
@@ -809,6 +811,15 @@ Medir contra los presupuestos de §9 del diseño.
   - `ResumesFromPersistedRanges`
   - `RestartsWhenEtagChanges`
   - `CompletedDownloadBecomesReadyCacheEntry`
+
+**Implemented (F4b.PR1, 2026-11-29).** As the table says, with these differences:
+
+- **Where an incomplete file lives.** F4's code takes a file at the final path as a complete one: Auto DJ (`checkFileExists()` in the pending track patch), `CratePrefetcher::isOnItsWay()` and `CrateLoadCoordinator`. So the reserved file is at the D4 path only while its download is held (a handle from `ensureProgressive()`) or waited for (an `ensure()` ticket). When the last one goes, the download pauses, keeps its ranges and moves the file back to `<path>.part`; `AudioCacheIndex::reconcile()` does the same at start-up with an entry that has ranges and is not `ready`. The next download moves it back to the D4 path and resumes. Where an open file cannot be renamed (Windows), it stays until the next start.
+- **API.** `ensureProgressive(serverId, entityUid, hints)` returns a `std::shared_ptr<ProgressiveDownload>` shared by every caller, or `nullptr` if the cache is not loaded yet, the track is cached (or is being renamed into place), or no extension can be named (no `format` and no index entry). It has the priority of a deck. `waitFor()` takes a `CancelToken` that can be cancelled from any thread, or that polls an abort flag every 10 ms for PR2's per-thread flags. On the thread that downloads it never waits: it returns `Ready` if the bytes are there and `Failed` otherwise.
+- **Tail.** With the size known (`byte_length`) the tail is an explicit range; the suffix range `bytes=-N` is only used while the size is unknown. A full download under way that becomes progressive keeps its part file as the range `[0, n)`.
+- **Connections.** A progressive download takes one of the 2 downloads per server and up to 2 connections of its own, so a server may see 3 stream requests from one Decks (4 with two progressive downloads). A seek with no connection near it (512 KiB) cuts the connection that would reach it late at that offset and takes the free one, or replaces the body connection farthest from it; the head and tail requests are never replaced.
+
+**Server (read, not changed).** The stream endpoint answers with Starlette's `FileResponse` (1.10.0 in the dev images): `206` with `Content-Range` and `Content-Length` for a single range, suffix ranges `bytes=-N`, a strong ETag (an MD5 of mtime and size), `If-Range` compared with the ETag or `Last-Modified` and the whole file (`200`) if it does not match, and `416` with `bytes */<size>` past the end. Nothing is missing for PR1. `app/requirements-api.txt` pins only `fastapi>=0.115`; Range support in `FileResponse` needs Starlette 0.39 or newer, which a pin in the monorepo would guarantee.
 
 ### F4b.PR2 · `SoundSourceCrateProgressive`
 
