@@ -62,6 +62,7 @@
 #include "crate/db/crateserverschema.h"
 #include "crate/library/cratelibraryjson.h"
 #include "crate/library/cratelibrarystore.h"
+#include "crate/playback/progressiveplayback.h"
 #include "crate/recs/compatiblesmodel.h"
 #include "crate/recs/compatiblesview.h"
 #include "crate/recs/cratepathsource.h"
@@ -85,6 +86,7 @@
 #include "crate/ui/skin/mixerstyle.h"
 #include "crate/ui/skin/preferencescontrol.h"
 #include "crate/ui/widgets/camelotwheel.h"
+#include "crate/ui/widgets/downloadedranges.h"
 #include "crate/ui/widgets/transitionplanview.h"
 #include "database/mixxxdb.h"
 #include "dialog/dlgabout.h"
@@ -1484,6 +1486,79 @@ TEST_F(CrateSkinLoadTest, DeckHeadHidesEmptyFields) {
     // An empty deck
     set("track_loaded", 0);
     EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|No track"), head());
+}
+
+// Progressive playback (plan F4b.PR3; no mockup shows it, so the plan's
+// text): " · BUFFERING" in the deck header while the deck is below the
+// playback rules, and a 1 px lane under each overview with the downloaded
+// parts in accentHi.
+TEST_F(CrateSkinLoadTest, DeckShowsBufferingAndTheDownloadedLane) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    const QString group = QStringLiteral("[Channel1]");
+    ControlObject::getControl(group, QStringLiteral("track_loaded"))->forceSet(1);
+    ControlObject::getControl(group, QStringLiteral("file_bpm"))->forceSet(124);
+    const auto head = [&decks] {
+        waitFor([] { return false; }, 100);
+        return deckHeadTexts(decks.skin(), QStringLiteral("A")).join(u'|');
+    };
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|124.00|BPM"), head());
+    ControlObject* pBuffering = ControlObject::getControl(group, QStringLiteral("crate_buffering"));
+    ASSERT_NE(nullptr, pBuffering);
+    pBuffering->set(1);
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|124.00|BPM|·|Buffering"), head());
+    auto* pLabel = decks.skin()->findChild<QLabel*>(QStringLiteral("MonoDeckBuffering"));
+    ASSERT_NE(nullptr, pLabel);
+    // A MonoLabel, in the warning tone
+    EXPECT_EQ(QFont::AllUppercase, pLabel->font().capitalization());
+    EXPECT_EQ(QColor(QStringLiteral("#fbbf24")), pLabel->palette().color(QPalette::WindowText));
+    pBuffering->set(0);
+    EXPECT_QSTRING_EQ(QStringLiteral("Deck A|·|124.00|BPM"), head());
+
+    // A lane under every overview, where the skin left its slot
+    waitFor([] { return false; }, 100);
+    EXPECT_TRUE(decks.skin()
+                    ->findChildren<QLabel*>(
+                            QStringLiteral("CrateDownloadedRangesSlot"))
+                    .isEmpty());
+    const QList<crate::widgets::DownloadedRanges*> lanes =
+            decks.skin()->findChildren<crate::widgets::DownloadedRanges*>();
+    const QList<QWidget*> overviews = decks.skin()->findChildren<QWidget*>(
+            QStringLiteral("CrateOverview"));
+    ASSERT_FALSE(lanes.isEmpty());
+    EXPECT_EQ(overviews.size(), lanes.size());
+    for (crate::widgets::DownloadedRanges* pLane : lanes) {
+        EXPECT_TRUE(pLane->parentWidget()->objectName().startsWith(
+                QLatin1String("CrateOverviewBox")));
+        EXPECT_EQ(1, pLane->height());
+        EXPECT_FALSE(pLane->isActive());
+    }
+
+    // Deck A reads a download: its lane shows the parts that are there
+    crate::playback::ProgressivePlayback* pPlayback =
+            crate::CrateServers::instance()->progressivePlayback();
+    ASSERT_NE(nullptr, pPlayback);
+    crate::playback::WatchedDownload download;
+    download.ranges = [] {
+        crate::cache::RangeMap ranges;
+        ranges.add(0, 400);
+        return ranges;
+    };
+    download.isComplete = [] {
+        return false;
+    };
+    download.byteLength = 1000;
+    download.audio = crate::playback::AudioSpan{0, 1000};
+    pPlayback->attach(group, download);
+    const int active = static_cast<int>(std::count_if(lanes.cbegin(),
+            lanes.cend(),
+            [](const crate::widgets::DownloadedRanges* pLane) { return pLane->isActive(); }));
+    EXPECT_GE(active, 1);
+    pPlayback->detach(group);
 }
 
 /// The "Artist · Genre" row under the title of deck `letter`, while it shows.

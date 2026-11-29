@@ -441,6 +441,11 @@ QToolTip {
 #MonoDeckState {
   color: #67e8f9;
 }
+/* BUFFERING (plan F4b.PR3; no mockup shows it): the deck has less
+   downloaded ahead than it needs to play, in the warning tone */
+#MonoDeckBuffering {
+  color: #fbbf24;
+}
 #CrateDeckMenuButton {
   background-color: transparent;
   border: 1px solid transparent;

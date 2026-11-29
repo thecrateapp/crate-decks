@@ -1,5 +1,6 @@
 #include "crate/ui/skin/crateskin.h"
 
+#include <QBoxLayout>
 #include <QDir>
 #include <QDomDocument>
 #include <QEvent>
@@ -15,12 +16,15 @@
 
 #include "control/controlobject.h"
 #include "crate/crateservers.h"
+#include "crate/playback/progressiveplayback.h"
 #include "crate/ui/delegates/delegatestyle.h"
 #include "crate/ui/skin/crateserverstatus.h"
 #include "crate/ui/skin/decktrackfields.h"
 #include "crate/ui/skin/librarystyle.h"
 #include "crate/ui/skin/mixerstyle.h"
 #include "crate/ui/skin/preferencescontrol.h"
+#include "crate/ui/widgets/downloadedranges.h"
+#include "crate/ui/widgets/instrumentpainter.h"
 #include "util/logger.h"
 #include "widget/wpushbutton.h"
 
@@ -34,6 +38,8 @@ const QString kVarsXml = QStringLiteral("generated/vars.xml");
 const QString kSkinXml = QStringLiteral("skin.xml");
 const QString kDeckNumberPrefix = QStringLiteral("DeckNumber");
 const QString kMonoPrefix = QStringLiteral("Mono");
+/// Where deck_overview.xml wants each deck's downloaded-ranges lane.
+const QString kDownloadedRangesSlot = QStringLiteral("CrateDownloadedRangesSlot");
 
 const ConfigKey kLayoutNarrowKey(QStringLiteral("[CrateDecks]"), QStringLiteral("layout_narrow"));
 const ConfigKey kLayoutShortKey(QStringLiteral("[CrateDecks]"), QStringLiteral("layout_short"));
@@ -263,6 +269,33 @@ void passStackedLabelClicksThrough(QWidget* pSkinRoot) {
 
 } // namespace
 
+void placeDownloadedRanges(QWidget* pSkinRoot,
+        const SkinVariables& variables,
+        playback::ProgressivePlayback* pPlayback) {
+    const QList<QLabel*> placeholders =
+            pSkinRoot->findChildren<QLabel*>(kDownloadedRangesSlot);
+    if (placeholders.isEmpty()) {
+        return;
+    }
+    const widgets::InstrumentStyle style = widgets::InstrumentStyle::fromVariables(variables);
+    for (QLabel* pSlot : placeholders) {
+        QWidget* const pBox = pSlot->parentWidget();
+        auto* const pLayout = pBox ? qobject_cast<QBoxLayout*>(pBox->layout()) : nullptr;
+        if (!pLayout) {
+            continue;
+        }
+        // The slot names its deck: "[Channel1]"
+        const QString group = pSlot->text().trimmed();
+        auto* const pLane = new widgets::DownloadedRanges(style, pBox);
+        pLayout->insertWidget(pLayout->indexOf(pSlot), pLane);
+        if (pPlayback) {
+            pLane->setGuard(pPlayback->guard(group));
+        }
+        // Nothing holds it but its box
+        delete pSlot;
+    }
+}
+
 void prepareLoadedSkin(QWidget* pSkinRoot,
         const QString& skinPath,
         Library* pLibrary,
@@ -298,6 +331,11 @@ void prepareLoadedSkin(QWidget* pSkinRoot,
     if (ControlObject::exists(showPreferencesKey())) {
         new PreferencesControl(pSkinRoot);
     }
+
+    CrateServers* const pServers = CrateServers::instance();
+    placeDownloadedRanges(pSkinRoot,
+            variables,
+            pServers ? pServers->progressivePlayback() : nullptr);
 }
 
 } // namespace crate

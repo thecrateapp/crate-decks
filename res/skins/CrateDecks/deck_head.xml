@@ -1,7 +1,8 @@
 <!--
   Deck header (GU1 mockups .deck-head): the deck letter in its box, the
   MonoLabel "DECK A · 8A · 124.00 BPM" ("DECK D · NO TRACK" when empty;
-  a missing key or BPM hides with its separator),
+  a missing key or BPM hides with its separator; " · BUFFERING" while a
+  track that plays as it downloads has less downloaded ahead than it needs),
   the Leader badge, Crate's track state and the deck menu button.
 Variables: ChanNum, Letter, Pair (AC or BD)
 -->
@@ -106,6 +107,27 @@ Variables: ChanNum, Letter, Pair (AC or BD)
             <Connection>
               <ConfigKey>[Channel<Variable name="ChanNum"/>],track_loaded</ConfigKey>
               <Transform><Not/></Transform>
+              <BindProperty>visible</BindProperty>
+            </Connection>
+          </WidgetGroup>
+          <!-- Plan F4b.PR3: below the playback rules of a track that plays
+               while it downloads (ProgressiveGuard) -->
+          <WidgetGroup>
+            <ObjectName>CrateDeckBuffering</ObjectName>
+            <Layout>horizontal</Layout>
+            <SizePolicy>min,min</SizePolicy>
+            <Children>
+              <Label>
+                <ObjectName>MonoDeckHeadSep</ObjectName>
+                <Text> ·</Text>
+              </Label>
+              <Label>
+                <ObjectName>MonoDeckBuffering</ObjectName>
+                <Text>Buffering</Text>
+              </Label>
+            </Children>
+            <Connection>
+              <ConfigKey>[Channel<Variable name="ChanNum"/>],crate_buffering</ConfigKey>
               <BindProperty>visible</BindProperty>
             </Connection>
           </WidgetGroup>
