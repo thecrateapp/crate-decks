@@ -4,7 +4,6 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
-#include <atomic>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -77,15 +76,17 @@ struct WatchedDownload {
 ///   to its end. Below it the deck is buffering: `[ChannelN],crate_buffering`
 ///   is 1 and the skin shows BUFFERING; `[ChannelN],crate_buffered_ahead`
 ///   says the seconds ahead.
-/// - Below the rule it holds `play`: it puts it back to 0 at once and asks
-///   (confirmationNeeded()) whether to play anyway. Once the DJ says yes
-///   (confirmPlay()), it plays and does not ask again until the next load.
+/// - Below the rule it holds `play`: it sets `[ChannelN],crate_play_inhibit`,
+///   with which the deck's engine buffer refuses to turn play on, whatever
+///   presses it, and asks (confirmationNeeded()) whether to play anyway when
+///   the engine tells of a press (`[ChannelN],crate_play_held`). Once the DJ
+///   says yes (confirmPlay()), it plays and does not ask again until the
+///   next load. A deck that plays when it falls below the rule goes on.
 /// - A seek or a hot cue into a part that is not there makes the deck
 ///   buffer and moves the download there, until that part arrives.
 ///
 /// The controls exist while it lives, whether a deck reads a download or
-/// not; it creates the ones the skin has not. Main thread, except the hold
-/// of `play`, which happens on the thread that sets it.
+/// not; it creates the ones the skin has not. Main thread.
 class ProgressiveGuard : public QObject {
     Q_OBJECT
   public:
@@ -155,12 +156,13 @@ class ProgressiveGuard : public QObject {
     void confirmationNeeded(const QString& group);
 
   private:
-    /// Connected to `play` directly: on the thread that set it.
-    void onPlayChanged(double value);
+    /// The deck's engine buffer refused a press of play.
+    void onPlayHeld();
     void connectDeck();
     int requiredSeconds() const;
     qint64 nowMs() const;
     void setBuffering(bool buffering);
+    void holdPlay(bool hold);
 
     const Options m_options;
     WatchedDownload m_download;
@@ -172,8 +174,6 @@ class ProgressiveGuard : public QObject {
     /// Where the play head was in a gap when the download was moved there.
     qint64 m_prioritized = -1;
     cache::RangeMap m_lastRanges;
-    /// Whether a press of play is held: read on the thread that sets it.
-    std::atomic<bool> m_holdPlay{false};
     QTimer m_timer;
     /// Created if the skin has not; the guard writes them through proxies.
     std::unique_ptr<ControlObject> m_pOwnBuffering;
@@ -182,6 +182,8 @@ class ProgressiveGuard : public QObject {
     ControlProxy* m_pBufferedAhead = nullptr;
     /// The deck's, once it exists.
     ControlProxy* m_pPlay = nullptr;
+    ControlProxy* m_pPlayInhibit = nullptr;
+    ControlProxy* m_pPlayHeld = nullptr;
     ControlProxy* m_pPlayPosition = nullptr;
     ControlProxy* m_pDuration = nullptr;
 };

@@ -36,10 +36,24 @@ class ProgressiveGuardTest : public MixxxTest {
   protected:
     ProgressiveGuardTest()
             : m_play(ConfigKey(kDeck, QStringLiteral("play"))),
+              m_playInhibit(ConfigKey(kDeck, QStringLiteral("crate_play_inhibit"))),
+              m_playHeld(ConfigKey(kDeck, QStringLiteral("crate_play_held")), false),
               m_playPosition(ConfigKey(kDeck, QStringLiteral("playposition"))),
               m_duration(ConfigKey(kDeck, QStringLiteral("duration"))),
               m_pRate(std::make_shared<RateMeter>()) {
         m_play.setButtonMode(mixxx::control::ButtonMode::Toggle);
+        // The engine buffer's hook, as EngineBuffer::updateIndicatorsAndModifyPlay()
+        // has it (ProgressiveGuardEngineTest runs the real one)
+        m_play.connectValueChangeRequest(
+                &m_play,
+                [this](double value) {
+                    if (value > 0.0 && m_play.get() <= 0.0 && m_playInhibit.get() > 0.0) {
+                        m_playHeld.set(1.0);
+                        return;
+                    }
+                    m_play.setAndConfirm(value);
+                },
+                Qt::DirectConnection);
         m_duration.set(kDurationSeconds);
     }
 
@@ -109,6 +123,8 @@ class ProgressiveGuardTest : public MixxxTest {
     }
 
     ControlPushButton m_play;
+    ControlObject m_playInhibit;
+    ControlObject m_playHeld;
     ControlObject m_playPosition;
     ControlObject m_duration;
     std::shared_ptr<RateMeter> m_pRate;
@@ -132,6 +148,8 @@ TEST_F(ProgressiveGuardTest, BlocksPlayBelowTenSecondsAhead) {
     EXPECT_NEAR(6.0, m_pGuard->secondsAhead(), 0.1);
     EXPECT_EQ(1.0, control("crate_buffering"));
     EXPECT_NEAR(6.0, control("crate_buffered_ahead"), 0.1);
+    // The engine refuses to turn play on
+    EXPECT_EQ(1.0, control("crate_play_inhibit"));
     pressPlay();
     EXPECT_FALSE(playing());
     EXPECT_EQ(1, m_pConfirmations->size());
@@ -141,6 +159,7 @@ TEST_F(ProgressiveGuardTest, BlocksPlayBelowTenSecondsAhead) {
     m_pGuard->update();
     EXPECT_FALSE(m_pGuard->isBuffering());
     EXPECT_EQ(0.0, control("crate_buffering"));
+    EXPECT_EQ(0.0, control("crate_play_inhibit"));
     pressPlay();
     EXPECT_TRUE(playing());
     EXPECT_EQ(1, m_pConfirmations->size());
@@ -283,9 +302,41 @@ TEST_F(ProgressiveGuardTest, DetachedLetsThePlayGo) {
     m_pGuard->detach();
     EXPECT_FALSE(m_pGuard->isBuffering());
     EXPECT_EQ(0.0, control("crate_buffering"));
+    EXPECT_EQ(0.0, control("crate_play_inhibit"));
     pressPlay();
     EXPECT_TRUE(playing());
     EXPECT_EQ(0, m_pConfirmations->size());
+}
+
+TEST_F(ProgressiveGuardTest, PlayingDeckBelowTheRuleGoesOn) {
+    downloadedUpTo(30);
+    downloadAt(4.0);
+    attach();
+    m_pGuard->update();
+    pressPlay();
+    ASSERT_TRUE(playing());
+
+    // The download falls behind: it buffers, but what plays is not stopped
+    downloadAt(0.5);
+    m_pGuard->update();
+    EXPECT_TRUE(m_pGuard->isBuffering());
+    EXPECT_EQ(1.0, control("crate_play_inhibit"));
+    EXPECT_TRUE(playing());
+    EXPECT_EQ(0, m_pConfirmations->size());
+}
+
+TEST_F(ProgressiveGuardTest, HeldPressAfterTheRuleIsMetIsDropped) {
+    downloadedUpTo(3);
+    downloadAt(4.0);
+    attach();
+    m_pGuard->update();
+    // The engine refused a press, which the guard hears after the download
+    // caught up
+    downloadedUpTo(30);
+    m_pGuard->update();
+    m_playHeld.set(1.0);
+    EXPECT_EQ(0, m_pConfirmations->size());
+    EXPECT_FALSE(playing());
 }
 
 TEST_F(ProgressiveGuardTest, DownloadedFractionsOfTheTrack) {

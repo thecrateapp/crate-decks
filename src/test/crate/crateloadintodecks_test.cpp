@@ -345,6 +345,9 @@ class CrateLoadIntoDecksTest : public MixxxDbTest, SoundSourceProviderRegistrati
     }
 
     /// Waits until `group` plays the cached file of `uid` in the engine.
+    /// Loaded as the app sees it: the engine has the track, and the player
+    /// has told PlayerInfo (its queued slotTrackLoaded()), which is what the
+    /// session pins follow. The engine alone can report it a turn earlier.
     bool deckHasLoaded(const QString& group, const QString& uid) {
         Deck* pDeck = m_pPlayerManager->getDeck(group == kDeck1 ? 0 : 1);
         return QTest::qWaitFor(
@@ -352,7 +355,8 @@ class CrateLoadIntoDecksTest : public MixxxDbTest, SoundSourceProviderRegistrati
                     const TrackPointer pTrack = pDeck->getLoadedTrack();
                     m_pEngine->process(1024);
                     return pTrack && pTrack->getLocation() == cachedPathOf(uid) &&
-                            pDeck->getEngineDeck()->getEngineBuffer()->isTrackLoaded();
+                            pDeck->getEngineDeck()->getEngineBuffer()->isTrackLoaded() &&
+                            PlayerInfo::instance().getTrackInfo(group) == pTrack;
                 },
                 kWaitMs);
     }

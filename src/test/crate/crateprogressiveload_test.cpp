@@ -15,6 +15,7 @@
 #include <memory>
 
 #include "control/controlobject.h"
+#include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
 #include "crate/cache/audiocache.h"
 #include "crate/cache/progressivedownload.h"
@@ -89,6 +90,11 @@ class CrateProgressiveLoadTest : public MixxxTest {
     CrateProgressiveLoadTest()
             : m_play1(ConfigKey(kDeck1, QStringLiteral("play"))),
               m_play2(ConfigKey(kDeck2, QStringLiteral("play"))),
+              // The guard's hook, which each deck's engine buffer creates
+              m_playInhibit1(ConfigKey(kDeck1, QStringLiteral("crate_play_inhibit"))),
+              m_playInhibit2(ConfigKey(kDeck2, QStringLiteral("crate_play_inhibit"))),
+              m_playHeld1(ConfigKey(kDeck1, QStringLiteral("crate_play_held")), false),
+              m_playHeld2(ConfigKey(kDeck2, QStringLiteral("crate_play_held")), false),
               m_duration1(ConfigKey(kDeck1, QStringLiteral("duration"))),
               m_position1(ConfigKey(kDeck1, QStringLiteral("playposition"))),
               // What PlayerInfo reads
@@ -99,6 +105,19 @@ class CrateProgressiveLoadTest : public MixxxTest {
                       ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_preview_decks"))),
               m_server(&m_network, fakeFlac(), QByteArrayLiteral("\"e1\"")) {
         m_play1.setButtonMode(mixxx::control::ButtonMode::Toggle);
+        // Deck 1's engine buffer refuses play while the guard holds it, as
+        // EngineBuffer::updateIndicatorsAndModifyPlay() does
+        // (ProgressiveGuardEngineTest runs the real one)
+        m_play1.connectValueChangeRequest(
+                &m_play1,
+                [this](double value) {
+                    if (value > 0.0 && m_play1.get() <= 0.0 && m_playInhibit1.get() > 0.0) {
+                        m_playHeld1.set(1.0);
+                        return;
+                    }
+                    m_play1.setAndConfirm(value);
+                },
+                Qt::DirectConnection);
     }
 
     void SetUp() override {
@@ -129,6 +148,7 @@ class CrateProgressiveLoadTest : public MixxxTest {
     }
 
     void TearDown() override {
+        m_pPlayValues.reset();
         m_pCoordinator.reset();
         m_pPlayback.reset();
         m_pCache.reset();
@@ -223,6 +243,16 @@ class CrateProgressiveLoadTest : public MixxxTest {
                 }));
     }
 
+    /// From now on, every value deck 1's play takes, as its engine could
+    /// read it.
+    void recordPlay() {
+        m_pPlayValues = std::make_unique<ControlProxy>(kDeck1, QStringLiteral("play"));
+        m_pPlayValues->connectValueChanged(
+                m_pPlayValues.get(),
+                [this](double value) { m_playValues.append(value); },
+                Qt::DirectConnection);
+    }
+
     /// The deck takes the track it was sent, as BaseTrackPlayer tells
     /// PlayerInfo once the engine loaded it.
     void deckLoads(const Load& load) {
@@ -237,6 +267,10 @@ class CrateProgressiveLoadTest : public MixxxTest {
     std::unique_ptr<crate::Client> m_pClient;
     ControlPushButton m_play1;
     ControlPushButton m_play2;
+    ControlObject m_playInhibit1;
+    ControlObject m_playInhibit2;
+    ControlObject m_playHeld1;
+    ControlObject m_playHeld2;
     ControlObject m_duration1;
     ControlObject m_position1;
     ControlObject m_crossfader;
@@ -248,6 +282,8 @@ class CrateProgressiveLoadTest : public MixxxTest {
     std::unique_ptr<crate::playback::ProgressivePlayback> m_pPlayback;
     std::unique_ptr<CrateLoadCoordinator> m_pCoordinator;
     QList<Load> m_loads;
+    std::unique_ptr<ControlProxy> m_pPlayValues;
+    QList<double> m_playValues;
     QMutex m_mutex;
     QStringList m_covers;
     QStringList m_analyses;
@@ -420,6 +456,94 @@ TEST_F(CrateProgressiveLoadTest, SecondDeckSharesTheDownload) {
     EXPECT_TRUE(ProgressiveRegistry::instance().isDownloading(pathOf()));
     PlayerInfo::instance().setTrackInfo(kDeck2, TrackPointer());
     EXPECT_FALSE(m_pCoordinator->isReadWhileDownloading(pathOf()));
+}
+
+// Load and play (LoadSelectedTrackAndPlay, "Load and play", controllers) of a
+// track that plays while it downloads: the deck loads it paused and play is
+// pressed once its guard holds the deck, so the press goes through the
+// engine's hook and the confirmation like any other.
+TEST_F(CrateProgressiveLoadTest, LoadAndPlayBelowTheRuleAsksBeforeItPlays) {
+    // The guard needs 30 s ahead; the track loads at its first 10
+    m_pPlayback = std::make_unique<crate::playback::ProgressivePlayback>([] { return 30; });
+    makeCoordinator(true);
+    QSignalSpy confirmations(
+            m_pPlayback.get(), &crate::playback::ProgressivePlayback::confirmationNeeded);
+    recordPlay();
+    m_pCoordinator->requestLoad(track(), kDeck1, true, tags());
+    ASSERT_TRUE(QTest::qWaitFor([this] { return download() != nullptr; }, kWaitMs));
+    serveUpTo(11);
+    ASSERT_TRUE(QTest::qWaitFor([this] { return !m_loads.isEmpty(); }, kWaitMs));
+    // Loaded paused: the engine never starts it before the guard holds it
+    EXPECT_FALSE(m_loads[0].play);
+
+    deckLoads(m_loads[0]);
+    EXPECT_TRUE(m_pPlayback->guard(kDeck1)->isBuffering());
+    EXPECT_EQ(0.0, m_play1.get());
+    EXPECT_FALSE(m_playValues.contains(1.0));
+    EXPECT_EQ(1, confirmations.size());
+
+    // "Play anyway"
+    m_pPlayback->guard(kDeck1)->confirmPlay();
+    EXPECT_EQ(1.0, m_play1.get());
+    EXPECT_EQ(1, confirmations.size());
+}
+
+TEST_F(CrateProgressiveLoadTest, LoadAndPlayAboveTheRulePlaysOnceLoaded) {
+    QSignalSpy confirmations(
+            m_pPlayback.get(), &crate::playback::ProgressivePlayback::confirmationNeeded);
+    m_pCoordinator->requestLoad(track(), kDeck1, true, tags());
+    ASSERT_TRUE(QTest::qWaitFor([this] { return download() != nullptr; }, kWaitMs));
+    serveUpTo(11);
+    ASSERT_TRUE(QTest::qWaitFor([this] { return !m_loads.isEmpty(); }, kWaitMs));
+    EXPECT_FALSE(m_loads[0].play);
+    EXPECT_EQ(0.0, m_play1.get());
+
+    deckLoads(m_loads[0]);
+    EXPECT_FALSE(m_pPlayback->guard(kDeck1)->isBuffering());
+    EXPECT_EQ(1.0, m_play1.get());
+    EXPECT_EQ(0, confirmations.size());
+
+    // Only that load: the deck taking the track again later is not pressed
+    m_play1.set(0.0);
+    PlayerInfo::instance().setTrackInfo(kDeck1, TrackPointer());
+    deckLoads(m_loads[0]);
+    EXPECT_EQ(0.0, m_play1.get());
+}
+
+TEST_F(CrateProgressiveLoadTest, LoadWithoutPlayIsNotPressed) {
+    m_pCoordinator->requestLoad(track(), kDeck1, false, tags());
+    ASSERT_TRUE(QTest::qWaitFor([this] { return download() != nullptr; }, kWaitMs));
+    serveUpTo(11);
+    ASSERT_TRUE(QTest::qWaitFor([this] { return !m_loads.isEmpty(); }, kWaitMs));
+    deckLoads(m_loads[0]);
+    EXPECT_EQ(0.0, m_play1.get());
+}
+
+TEST_F(CrateProgressiveLoadTest, WholeLoadAndPlayIsUnchanged) {
+    // Downloaded whole (preference off, as an MP3): the deck loads it
+    // playing, as before
+    makeCoordinator(false);
+    m_pCoordinator->requestLoad(track(), kDeck1, true, tags());
+    ASSERT_TRUE(serveUntil([this] { return !m_loads.isEmpty(); }, nullptr, 64 * 1024));
+    EXPECT_TRUE(m_loads[0].play);
+    deckLoads(m_loads[0]);
+    // The engine plays it; the coordinator presses nothing
+    EXPECT_EQ(0.0, m_play1.get());
+}
+
+TEST_F(CrateProgressiveLoadTest, PlayIsForTheTrackThatWasSent) {
+    // A load and play the deck never takes: another track it gets is not
+    // pressed
+    m_pCoordinator->requestLoad(track(), kDeck1, true, tags());
+    ASSERT_TRUE(QTest::qWaitFor([this] { return download() != nullptr; }, kWaitMs));
+    serveUpTo(11);
+    ASSERT_TRUE(QTest::qWaitFor([this] { return !m_loads.isEmpty(); }, kWaitMs));
+    PlayerInfo::instance().setTrackInfo(
+            kDeck1, Track::newDummy(m_dir.filePath(QStringLiteral("other.flac")), TrackId()));
+    EXPECT_EQ(0.0, m_play1.get());
+    // Nor the track itself, when it arrives after that
+    deckLoads(m_loads[0]);
+    EXPECT_EQ(0.0, m_play1.get());
 }
 
 } // namespace

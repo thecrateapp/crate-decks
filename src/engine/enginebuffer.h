@@ -5,6 +5,7 @@
 #include <QAtomicInt>
 #include <QMutex>
 #include <initializer_list>
+#include <memory>
 
 #include "audio/frame.h"
 #include "audio/types.h"
@@ -443,6 +444,14 @@ class EngineBuffer : public EngineObject {
     ControlProxy* m_pPassthroughEnabled;
 
     ControlObject* m_pTrackLoaded;
+
+#ifdef __CRATE__
+    // Decks' ProgressiveGuard holds play with these: while crate_play_inhibit
+    // is set play does not turn on, and each press refused that way pulses
+    // crate_play_held. Read lock-free on the engine side
+    std::unique_ptr<ControlObject> m_pCratePlayInhibit;
+    std::unique_ptr<ControlObject> m_pCratePlayHeld;
+#endif
 
     // Whether or not to repeat the track when at the end
     ControlPushButton* m_pRepeat;

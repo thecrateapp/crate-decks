@@ -5510,6 +5510,7 @@ if(CRATE)
         src/test/crate/rangemap_test.cpp
         src/test/crate/audiospan_test.cpp
         src/test/crate/progressiveguard_test.cpp
+        src/test/crate/progressiveguardengine_test.cpp
         src/test/crate/cratecapabilities_test.cpp
         src/test/crate/crateclient_test.cpp
         src/test/crate/compatiblesmodel_test.cpp
