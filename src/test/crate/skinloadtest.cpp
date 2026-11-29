@@ -1526,6 +1526,11 @@ TEST_F(CrateSkinLoadTest, DeckShowsBufferingAndTheDownloadedLane) {
                     ->findChildren<QLabel*>(
                             QStringLiteral("CrateDownloadedRangesSlot"))
                     .isEmpty());
+    // Hidden, not deleted: upstream's keyboard filter keeps the skin's widgets
+    for (const QLabel* pSlot : decks.skin()->findChildren<QLabel*>(
+                 QStringLiteral("CrateDownloadedRangesSlotPlaced"))) {
+        EXPECT_TRUE(pSlot->isHidden());
+    }
     const QList<crate::widgets::DownloadedRanges*> lanes =
             decks.skin()->findChildren<crate::widgets::DownloadedRanges*>();
     const QList<QWidget*> overviews = decks.skin()->findChildren<QWidget*>(

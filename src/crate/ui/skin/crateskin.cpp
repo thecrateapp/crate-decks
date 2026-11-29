@@ -291,8 +291,10 @@ void placeDownloadedRanges(QWidget* pSkinRoot,
         if (pPlayback) {
             pLane->setGuard(pPlayback->guard(group));
         }
-        // Nothing holds it but its box
-        delete pSlot;
+        // Hidden, never deleted: the skin's widgets stay connected to
+        // upstream's keyboard filter (WBaseWidget's tooltips) for life
+        pSlot->hide();
+        pSlot->setObjectName(kDownloadedRangesSlot + QStringLiteral("Placed"));
     }
 }
 
