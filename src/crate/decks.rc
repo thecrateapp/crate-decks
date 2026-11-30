@@ -1,0 +1,51 @@
+// Icon and version information of crate-decks.exe, which Explorer, Task
+// Manager and Installed apps show: Decks by Crate, with the version of the
+// build (crate::buildVersion(), cmake/modules/CrateDecksVersion.cmake), in
+// place of upstream's src/mixxx.rc. decks.rc.include is generated at build
+// time by cmake/scripts/cratedecksversioninfo.cmake.
+
+IDI_ICON1               ICON    DISCARDABLE     "res/images/icons/app.cratemusic.decks.ico"
+
+#include <windows.h>
+
+#include "decks.rc.include"
+
+#define VER_PRODUCTNAME_STR         "Decks\0"
+#define VER_FILEDESCRIPTION_STR     "Decks\0"
+#define VER_COMPANYNAME_STR         "Crate\0"
+#define VER_INTERNALNAME_STR        "crate-decks\0"
+#define VER_ORIGINALFILENAME_STR    "crate-decks.exe\0"
+// The copyright keeps the authors of the code Decks is a fork of (licence
+// attribution). \xA9 is the (c) symbol: the resource compiler reads the
+// strings as Latin-1.
+#define VER_LEGALCOPYRIGHT_STR      "\xA9 2001-" DECKS_COPYRIGHT_YEAR " Mixxx Development Team and Crate. GPL-2.0-or-later.\0"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     DECKS_FILEVERSION
+PRODUCTVERSION  DECKS_FILEVERSION
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       (DECKS_PRERELEASE|DECKS_PATCHED)
+FILEOS          VOS__WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName",      VER_COMPANYNAME_STR
+            VALUE "FileDescription",  VER_FILEDESCRIPTION_STR
+            VALUE "FileVersion",      DECKS_VERSION_STR
+            VALUE "InternalName",     VER_INTERNALNAME_STR
+            VALUE "LegalCopyright",   VER_LEGALCOPYRIGHT_STR
+            VALUE "OriginalFilename", VER_ORIGINALFILENAME_STR
+            VALUE "ProductName",      VER_PRODUCTNAME_STR
+            VALUE "ProductVersion",   DECKS_VERSION_STR
+        END
+    END
+
+    BLOCK "VarFileInfo"
+    BEGIN
+        // U.S. English, Windows Multilingual (1252), like the block above
+        VALUE "Translation", 0x409, 1252
+    END
+END

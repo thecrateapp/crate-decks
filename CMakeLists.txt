@@ -2472,7 +2472,8 @@ else()
   qt_add_executable(mixxx WIN32 src/main.cpp MANUAL_FINALIZATION)
 endif()
 # Crate Decks: the executable is crate-decks, apart from an installed mixxx
-if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
+# (crate-decks.exe on Windows)
+if((UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN) OR WIN32)
   set_target_properties(mixxx PROPERTIES OUTPUT_NAME crate-decks)
 endif()
 
@@ -3198,6 +3199,15 @@ if(BUILD_TESTING)
     DISCOVERY_TIMEOUT 60
   )
 
+  # Crate Decks: the version of the packages and of the Windows installer
+  # (cmake/modules/CrateDecksVersion.cmake)
+  add_test(
+    NAME CrateDecksVersion
+    COMMAND
+      "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/test/crate/decksversiontest.cmake"
+  )
+
   if(BUILD_BENCH)
     # Benchmarking
     add_custom_target(
@@ -3306,39 +3316,36 @@ add_custom_target(
 )
 
 # Windows-only resource file
+# Crate Decks: the icon and version information of Decks (src/crate/decks.rc)
+# instead of Mixxx's (src/mixxx.rc). The version is Decks' (crate::buildVersion,
+# cmake/modules/CrateDecksVersion.cmake), written at build time like gitinfo.h.
 if(WIN32)
-  string(TIMESTAMP MIXXX_YEAR "%Y")
-
-  set(
-    MIXXX_FILEVERSION
-    "${CMAKE_PROJECT_VERSION_MAJOR},${CMAKE_PROJECT_VERSION_MINOR},${CMAKE_PROJECT_VERSION_PATCH}"
+  add_custom_target(
+    crate-decks-versioninfo
+    COMMAND
+      ${CMAKE_COMMAND} -DGIT_DESCRIBE=${GIT_DESCRIBE}
+      -DGIT_COMMIT_DATE=${GIT_COMMIT_DATE}
+      -DINPUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/src/crate/decks.rc.include.in
+      -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/src/crate/decks.rc.include -P
+      ${CMAKE_CURRENT_SOURCE_DIR}/cmake/scripts/cratedecksversioninfo.cmake
+    COMMENT "Update the version information of Decks in decks.rc.include"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/src/crate/decks.rc.include"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   )
-  set(MIXXX_PRODUCTVERSION "${MIXXX_FILEVERSION}")
-
-  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(MIXXX_DEBUG 1)
-  else()
-    set(MIXXX_DEBUG 0)
-  endif()
-
-  if(MIXXX_VERSION_PRERELEASE STREQUAL "")
-    set(MIXXX_PRERELEASE 0)
-  else()
-    set(MIXXX_PRERELEASE 1)
-  endif()
-
-  # uses MIXXX_YEAR MIXXX_FILEVERSION MIXXX_PRODUCTVERSION MIXXX_VERSION MIXXX_DEBUG MIXXX_PRERELEASE
-  configure_file("src/mixxx.rc.include.in" "src/mixxx.rc.include" @ONLY)
-  add_dependencies(mixxx mixxx-gitinfo)
+  add_dependencies(mixxx crate-decks-versioninfo)
 
   target_sources(
     mixxx
     PRIVATE
-      src/mixxx.rc
-      "${CMAKE_CURRENT_BINARY_DIR}/src/mixxx.rc.include"
-      "${CMAKE_CURRENT_BINARY_DIR}/src/gitinfo.h"
+      src/crate/decks.rc
+      "${CMAKE_CURRENT_BINARY_DIR}/src/crate/decks.rc.include"
   )
-  target_include_directories(mixxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(
+    mixxx
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_BINARY_DIR}/src/crate"
+  )
 endif()
 
 # Chromaprint
@@ -5923,14 +5930,16 @@ set(
   CPACK_PACKAGE_DESCRIPTION_FILE
   "${CMAKE_CURRENT_SOURCE_DIR}/packaging/deb/description.txt"
 )
-set(CPACK_PACKAGE_INSTALL_DIRECTORY "Mixxx")
-set(CPACK_PACKAGE_EXECUTABLES "mixxx;Mixxx")
+# Crate Decks: on Windows, Decks installs to "Program Files\Crate\Decks" and
+# its Start menu entry and desktop shortcut are "Decks" (crate-decks.exe)
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "Crate/Decks")
+set(CPACK_PACKAGE_EXECUTABLES "crate-decks;Decks")
 set(CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}/res/images/mixxx_install_logo.bmp")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://cratemusic.app")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 set(CPACK_STRIP_FILES ON)
-set(CPACK_CREATE_DESKTOP_LINKS "mixxx")
+set(CPACK_CREATE_DESKTOP_LINKS "crate-decks")
 set(CPACK_MIXXX_VERSION "${MIXXX_VERSION}")
 # Save GIT values just in case they have been set manual via cmake
 set(CPACK_GIT_DESCRIBE "${GIT_DESCRIBE}")
@@ -6040,20 +6049,32 @@ set(
 
 # Use WiX toolset version >= 4.0 for building Windows installers.
 set(CPACK_WIX_VERSION 4)
-set(CPACK_WIX_UPGRADE_GUID "921DC99C-4DCF-478D-B950-50685CB9E6BE")
+# Crate Decks: the upgrade code of Decks, its own and never Mixxx's
+# (921DC99C-...), so that installing or removing Decks never upgrades,
+# replaces or removes an installed Mixxx. It must never change: every later
+# Decks installer finds and upgrades the installed one by it.
+set(CPACK_WIX_UPGRADE_GUID "77AD9D1D-F398-48E0-ADC2-9E337DE76B1C")
+# Crate Decks: the installer's licence, icon and images are Decks' (the
+# images come from packaging/wix/make_images.py)
 set(
   CPACK_WIX_LICENSE_RTF
-  "${CMAKE_CURRENT_BINARY_DIR}/packaging/wix/LICENSE.rtf"
+  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/decks-license.rtf"
 )
-set(CPACK_WIX_PRODUCT_ICON "${CMAKE_SOURCE_DIR}/res/images/icons/ic_mixxx.ico")
+set(
+  CPACK_WIX_PRODUCT_ICON
+  "${CMAKE_SOURCE_DIR}/res/images/icons/app.cratemusic.decks.ico"
+)
 set(CPACK_WIX_PROPERTY_ARPHELPLINK "${CPACK_PACKAGE_HOMEPAGE_URL}")
+set(CPACK_WIX_PROPERTY_ARPURLINFOABOUT "${CPACK_PACKAGE_HOMEPAGE_URL}")
+# Crate Decks: "Decks" directly in the Start menu, not in a folder of its own
+set(CPACK_WIX_PROGRAM_MENU_FOLDER ".")
 set(
   CPACK_WIX_UI_BANNER
-  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/banner.bmp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/decks-banner.bmp"
 )
 set(
   CPACK_WIX_UI_DIALOG
-  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/dialog.bmp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/images/decks-dialog.bmp"
 )
 
 set(CPACK_PROJECT_CONFIG_FILE "${CMAKE_SOURCE_DIR}/packaging/CPackConfig.cmake")
@@ -6078,26 +6099,12 @@ if(WIN32)
     )
   endif()
 
-  # Build the custom action DLL for cross-scope upgrade detection.
-  # Old Mixxx (<=2.5) was installed per-user due to a CPack bug (CMP0172).
-  # The standard FindRelatedProducts skips per-user products when the
-  # current install is per-machine.  The custom action calls scope-agnostic
-  # MsiEnumRelatedProducts() to detect and mark the old installation for
-  # removal by RemoveExistingProducts.
-  add_subdirectory(packaging/wix)
+  # Crate Decks: per machine, without Mixxx's upgrade custom action (deleted
+  # from packaging/wix). It looked for installations with Mixxx's upgrade
+  # code in every scope to remove them: with Decks it would remove an
+  # installed Mixxx. No Decks was ever installed per user, so the standard
+  # FindRelatedProducts finds every earlier Decks.
   set(CPACK_WIX_INSTALL_SCOPE "perMachine")
-  file(
-    GENERATE OUTPUT
-    "${CMAKE_CURRENT_BINARY_DIR}/packaging/wix/MixxxUpgradePatch.xml"
-    INPUT "${CMAKE_CURRENT_SOURCE_DIR}/packaging/wix/MixxxUpgradePatch.xml.in"
-  )
-  set(
-    CPACK_WIX_PATCH_FILE
-    "${CMAKE_CURRENT_BINARY_DIR}/packaging/wix/MixxxUpgradePatch.xml"
-  )
-
-  # uses CMAKE_PROJECT_VERSION
-  configure_file(packaging/wix/LICENSE.rtf.in packaging/wix/LICENSE.rtf @ONLY)
 endif()
 
 include(CPack)
