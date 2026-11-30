@@ -477,7 +477,9 @@ jobs:
 
   release:
     # Only for a decks-vX.Y.Z tag, which only Diego creates: attaches the
-    # tested DMGs to the tag's release, creating it as a draft if needed.
+    # tested DMGs and their checksums to the tag's draft release, creating it
+    # with the notes of docs/releases/<tag>.md if the Linux workflow has not
+    # yet. Diego publishes it (gate G6).
     name: Attach the DMGs to the release
     if: startsWith(github.ref, 'refs/tags/decks-v')
     needs:
@@ -491,18 +493,28 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: "Check out repository"
+        # For the release notes
+        uses: actions/checkout@v7
+
       - name: "Download the DMGs"
         uses: actions/download-artifact@v8
         with:
           pattern: crate-decks-*.dmg
-          path: dmg
+          path: release
           merge-multiple: true
 
       - name: "Upload to the release"
         run: |
+          (cd release && sha256sum -- *.dmg > SHA256SUMS-macos.txt && cat SHA256SUMS-macos.txt)
+          NOTES="docs/releases/${TAG}.md"
+          if [ ! -f "${NOTES}" ]; then
+            echo "FAIL: ${NOTES} is missing"
+            exit 1
+          fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             # Another platform's workflow may create it at the same time
-            gh release create "$TAG" --draft --verify-tag --title "Decks ${TAG#decks-v}" --notes "" ||
+            gh release create "$TAG" --draft --verify-tag --title "Decks ${TAG#decks-v}" --notes-file "${NOTES}" ||
               gh release view "$TAG" >/dev/null
           fi
-          gh release upload "$TAG" dmg/*.dmg --clobber
+          gh release upload "$TAG" release/* --clobber
