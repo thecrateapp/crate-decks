@@ -5540,6 +5540,7 @@ if(CRATE)
       src/crate/smartmix/controlautomation.cpp
       src/crate/smartmix/curves.cpp
       src/crate/smartmix/eqmap.cpp
+      src/crate/smartmix/localrefiner.cpp
       src/crate/smartmix/planclient.cpp
       src/crate/smartmix/planvalidator.cpp
       src/crate/smartmix/sethistory.cpp
@@ -5673,6 +5674,7 @@ if(CRATE)
         src/test/crate/planvalidator_test.cpp
         src/test/crate/sethistory_test.cpp
         src/test/crate/smartmixdirector_test.cpp
+        src/test/crate/localrefiner_test.cpp
         src/test/crate/stemanalyzer_test.cpp
         src/test/crate/stemdsp_test.cpp
         src/test/crate/stemjobs_test.cpp
