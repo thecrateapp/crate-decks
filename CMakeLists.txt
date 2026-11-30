@@ -6099,11 +6099,10 @@ if(WIN32)
     )
   endif()
 
-  # Crate Decks: per machine, with none of Mixxx's custom action
-  # (packaging/wix/mixxxupgradecustomaction.cpp and MixxxUpgradePatch.xml.in,
-  # left unused). It looks for installations with Mixxx's upgrade code in
-  # every scope to remove them: with Decks it would remove an installed
-  # Mixxx. No Decks was ever installed per user, so the standard
+  # Crate Decks: per machine, without Mixxx's upgrade custom action (deleted
+  # from packaging/wix). It looked for installations with Mixxx's upgrade
+  # code in every scope to remove them: with Decks it would remove an
+  # installed Mixxx. No Decks was ever installed per user, so the standard
   # FindRelatedProducts finds every earlier Decks.
   set(CPACK_WIX_INSTALL_SCOPE "perMachine")
 endif()

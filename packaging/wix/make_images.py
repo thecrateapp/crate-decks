@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the Windows images of Decks from its app icon and design tokens.
 
-Writes, next to the files they replace from Mixxx:
+Writes:
 - res/images/icons/app.cratemusic.decks.ico: the icon of crate-decks.exe
   (src/crate/decks.rc), its shortcuts and its entry in Installed apps;
 - packaging/wix/images/decks-banner.bmp (493x58) and decks-dialog.bmp
