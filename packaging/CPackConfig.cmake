@@ -12,29 +12,9 @@ include(GitInfo)
 # it is the version of the tag or, without one, the product version
 # (crate::kApplicationVersion) and the commit. The AppImage job of
 # .github/workflows/crate-decks-build.yml checks that both agree.
-file(
-  STRINGS
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/crate/appidentity.h"
-  CRATE_APPLICATION_VERSION
-  REGEX "kApplicationVersion\\[\\] = \""
-)
-if(NOT CRATE_APPLICATION_VERSION MATCHES "= \"([^\"]+)\"")
-  message(
-    FATAL_ERROR
-    "crate::kApplicationVersion not found in src/crate/appidentity.h"
-  )
-endif()
-set(CRATE_APPLICATION_VERSION "${CMAKE_MATCH_1}")
-if(GIT_DESCRIBE MATCHES "^decks-v(.+)$")
-  set(PACKAGE_VERSION "${CMAKE_MATCH_1}")
-elseif(GIT_DESCRIBE MATCHES "^([0-9a-f]+)(-modified)?$")
-  set(
-    PACKAGE_VERSION
-    "${CRATE_APPLICATION_VERSION}-dev+g${CMAKE_MATCH_1}${CMAKE_MATCH_2}"
-  )
-else()
-  set(PACKAGE_VERSION "${CRATE_APPLICATION_VERSION}-unknown")
-endif()
+include(CrateDecksVersion)
+crate_decks_product_version("${CMAKE_CURRENT_SOURCE_DIR}" CRATE_APPLICATION_VERSION)
+crate_decks_version("${GIT_DESCRIBE}" "${CRATE_APPLICATION_VERSION}" PACKAGE_VERSION)
 set(
   CPACK_PACKAGE_FILE_NAME
   "crate-decks-${PACKAGE_VERSION}-${CPACK_SYSTEM_PROCESSOR}"

@@ -3186,6 +3186,15 @@ if(BUILD_TESTING)
     DISCOVERY_TIMEOUT 60
   )
 
+  # Crate Decks: the version of the packages and of the Windows installer
+  # (cmake/modules/CrateDecksVersion.cmake)
+  add_test(
+    NAME CrateDecksVersion
+    COMMAND
+      "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/test/crate/decksversiontest.cmake"
+  )
+
   if(BUILD_BENCH)
     # Benchmarking
     add_custom_target(
