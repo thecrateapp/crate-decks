@@ -1116,6 +1116,21 @@
   ],
   "own": [
     {
+      "file": "packaging/deb/copyright",
+      "text": "2001-2026 Mixxx development team",
+      "why": "licence: the copyright of the inherited code in the Debian copyright file (GPL attribution)"
+    },
+    {
+      "file": "packaging/deb/copyright",
+      "text": "Decks is a fork of Mixxx (https://mixxx.org), whose credits are in its",
+      "why": "credit: the one statement that Decks is a fork of Mixxx, in the Debian copyright file (allowed by the BR2 rule)"
+    },
+    {
+      "file": "packaging/deb/description.txt",
+      "text": "Decks is a fork of Mixxx, the free DJ software made by the Mixxx",
+      "why": "credit: the one statement that Decks is a fork of Mixxx, in the package description (allowed by the BR2 rule)"
+    },
+    {
       "file": "res/linux/app.cratemusic.decks.metainfo.xml",
       "text": "Decks is based on Mixxx, the free DJ software made by the Mixxx",
       "why": "credit: the one statement that Decks is a fork of Mixxx (allowed by the BR2 rule)"
