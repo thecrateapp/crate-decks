@@ -27,10 +27,13 @@
     <string>@MACOS_BUNDLE_SHORTVERSION@</string>
 
     <key>NSHumanReadableCopyright</key>
-    <string>Copyright © 2001-@MIXXX_YEAR@ Mixxx Development Team</string>
+    <string>Decks by Crate, a fork of Mixxx. Mixxx: Copyright © 2001-@MIXXX_YEAR@ Mixxx Development Team. GPL-2.0-or-later.</string>
 
     <key>NSMicrophoneUsageDescription</key>
-    <string>Mixxx requires microphone access for microphone and vinyl input.</string>
+    <string>Decks uses your audio inputs for microphones, auxiliary inputs and vinyl control.</string>
+
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Decks connects to your Crate server, which can be on your local network.</string>
 
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>

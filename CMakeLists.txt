@@ -2285,15 +2285,18 @@ set(MIXXX_INSTALL_DOCDIR "./doc")
 set(MIXXX_INSTALL_LICENSEDIR "./doc")
 if(APPLE AND MACOS_BUNDLE)
   set(MIXXX_INSTALL_BINDIR "${CMAKE_INSTALL_BINDIR}")
+  # Crate Decks: Decks.app with Decks' bundle id (crate::kBundleIdentifier),
+  # which also names the sandbox container of the settings folder
+  # (crate::macosSettingsPath()), apart from an installed Mixxx's (F9.PR2)
   set(
     MACOS_BUNDLE_NAME
-    Mixxx
+    Decks
     CACHE STRING
     "The macOS app bundle and executable name"
   )
   set(
     MACOS_BUNDLE_IDENTIFIER
-    org.mixxx.mixxx
+    app.cratemusic.decks
     CACHE STRING
     "The macOS app bundle identifier"
   )
@@ -2534,13 +2537,106 @@ if(APPLE)
         XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
     )
   elseif(MACOS_BUNDLE)
-    install(
-      FILES "${CMAKE_CURRENT_SOURCE_DIR}/res/osx/application.icns"
-      DESTINATION ${MIXXX_INSTALL_DATADIR}
+    # Crate Decks: the bundle icon is made from the application's icons
+    # (res/images/icons/<size>x<size>/apps/app.cratemusic.decks.png), not
+    # Mixxx's res/osx/application.icns. iconutil takes the sizes there are.
+    set(CRATE_MACOS_ICONSET "${CMAKE_CURRENT_BINARY_DIR}/decks.iconset")
+    set(CRATE_MACOS_ICNS "${CMAKE_CURRENT_BINARY_DIR}/decks.icns")
+    set(CRATE_MACOS_ICON_PNG "apps/app.cratemusic.decks.png")
+    set(CRATE_MACOS_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/res/images/icons")
+    set(CRATE_MACOS_ICON_COPIES)
+    foreach(
+      ICON
+      "32x32;icon_16x16@2x"
+      "32x32;icon_32x32"
+      "64x64;icon_32x32@2x"
+      "128x128;icon_128x128"
+      "256x256;icon_128x128@2x"
+      "256x256;icon_256x256"
+      "512x512;icon_256x256@2x"
+      "512x512;icon_512x512"
     )
+      list(GET ICON 0 ICON_SIZE)
+      list(GET ICON 1 ICON_NAME)
+      list(
+        APPEND
+        CRATE_MACOS_ICON_COPIES
+        COMMAND
+        ${CMAKE_COMMAND}
+        -E
+        copy
+        "${CRATE_MACOS_ICON_DIR}/${ICON_SIZE}/${CRATE_MACOS_ICON_PNG}"
+        "${CRATE_MACOS_ICONSET}/${ICON_NAME}.png"
+      )
+    endforeach()
+    add_custom_command(
+      OUTPUT "${CRATE_MACOS_ICNS}"
+      COMMAND ${CMAKE_COMMAND} -E rm -rf "${CRATE_MACOS_ICONSET}"
+      COMMAND
+        ${CMAKE_COMMAND} -E make_directory "${CRATE_MACOS_ICONSET}"
+        ${CRATE_MACOS_ICON_COPIES}
+      COMMAND
+        sips -z 16 16 "${CRATE_MACOS_ICON_DIR}/32x32/${CRATE_MACOS_ICON_PNG}"
+        --out "${CRATE_MACOS_ICONSET}/icon_16x16.png"
+      COMMAND iconutil -c icns -o "${CRATE_MACOS_ICNS}" "${CRATE_MACOS_ICONSET}"
+      DEPENDS
+        "${CRATE_MACOS_ICON_DIR}/32x32/${CRATE_MACOS_ICON_PNG}"
+        "${CRATE_MACOS_ICON_DIR}/64x64/${CRATE_MACOS_ICON_PNG}"
+        "${CRATE_MACOS_ICON_DIR}/128x128/${CRATE_MACOS_ICON_PNG}"
+        "${CRATE_MACOS_ICON_DIR}/256x256/${CRATE_MACOS_ICON_PNG}"
+        "${CRATE_MACOS_ICON_DIR}/512x512/${CRATE_MACOS_ICON_PNG}"
+      COMMENT "Make the bundle icon from the Decks icons"
+      VERBATIM
+    )
+    add_custom_target(crate-macos-icns ALL DEPENDS "${CRATE_MACOS_ICNS}")
+    # CFBundleIconFile in packaging/macos/Info.plist.in
+    install(
+      FILES "${CRATE_MACOS_ICNS}"
+      DESTINATION ${MIXXX_INSTALL_DATADIR}
+      RENAME application.icns
+    )
+    # The DMG's volume icon (packaging/CPackConfig.cmake)
+    set(CPACK_CRATE_MACOS_ICNS "${CRATE_MACOS_ICNS}")
 
-    set(MACOS_BUNDLE_VERSION "${CMAKE_PROJECT_VERSION}")
-    set(MACOS_BUNDLE_SHORTVERSION "${CMAKE_PROJECT_VERSION}")
+    # Crate Decks: the bundle carries Decks' version, not Mixxx's:
+    # the version of the last decks-vX.Y.Z tag or, before the first one,
+    # the product version (crate::kApplicationVersion). macOS only takes
+    # up to three numbers here; About and --version show the full build
+    # version (crate::buildVersion()).
+    file(
+      STRINGS
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/crate/appidentity.h"
+      CRATE_BUNDLE_VERSION
+      REGEX "kApplicationVersion\\[\\] = \""
+    )
+    string(
+      REGEX REPLACE
+      ".*= \"([0-9.]+)\".*"
+      "\\1"
+      CRATE_BUNDLE_VERSION
+      "${CRATE_BUNDLE_VERSION}"
+    )
+    execute_process(
+      COMMAND git describe --tags --match "decks-v*" --abbrev=0 --first-parent
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      OUTPUT_VARIABLE CRATE_BUNDLE_TAG
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    if(CRATE_BUNDLE_TAG MATCHES "^decks-v([0-9]+\\.[0-9]+\\.[0-9]+)$")
+      set(CRATE_BUNDLE_VERSION "${CMAKE_MATCH_1}")
+    endif()
+    if(NOT CRATE_BUNDLE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+      message(
+        FATAL_ERROR
+        "No Decks version for the bundle: ${CRATE_BUNDLE_VERSION}"
+      )
+    endif()
+    message(STATUS "macOS bundle version: ${CRATE_BUNDLE_VERSION}")
+    set(MACOS_BUNDLE_VERSION "${CRATE_BUNDLE_VERSION}")
+    set(MACOS_BUNDLE_SHORTVERSION "${CRATE_BUNDLE_VERSION}")
+    # NSHumanReadableCopyright
+    string(TIMESTAMP MIXXX_YEAR "%Y")
 
     set_target_properties(
       mixxx

@@ -95,3 +95,11 @@ if(CPACK_GENERATOR STREQUAL "AppImage")
   # the Icon= key in the desktop file (the app id).
   set(CPACK_PACKAGE_ICON "${CPACK_CRATE_APP_ID}.png")
 endif()
+
+if(CPACK_GENERATOR STREQUAL "DragNDrop")
+  # Crate Decks: the DMG opens as "Decks", with the bundle's icon
+  # (CPACK_CRATE_MACOS_ICNS, made from the Decks icons in CMakeLists.txt) and
+  # the link to /Applications that DragNDrop adds.
+  set(CPACK_DMG_VOLUME_NAME "Decks")
+  set(CPACK_PACKAGE_ICON "${CPACK_CRATE_MACOS_ICNS}")
+endif()
