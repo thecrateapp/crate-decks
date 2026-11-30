@@ -32,7 +32,8 @@ const QByteArray kRelease020 = QByteArrayLiteral(R"({
     "prerelease": false
 })");
 
-const QDateTime kNow = QDateTime(QDate(2026, 12, 1), QTime(10, 0), QTimeZone::UTC);
+const QDateTime kNow =
+        QDateTime::fromString(QStringLiteral("2026-12-01T10:00:00Z"), Qt::ISODate);
 
 TEST(CrateUpdateVersionTest, ComparesTheReleaseTagWithTheBuild) {
     struct Case {

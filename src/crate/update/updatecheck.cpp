@@ -7,7 +7,6 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QVersionNumber>
-#include <chrono>
 
 #include "crate/cratepreferences.h"
 #include "moc_updatecheck.cpp"
@@ -22,7 +21,8 @@ const mixxx::Logger kLogger("CrateUpdateCheck");
 const QString kGroup = QStringLiteral("[Crate]");
 const QString kLastCheckItem = QStringLiteral("UpdateCheckLast");
 constexpr qint64 kCheckIntervalSecs = 24 * 3600;
-constexpr std::chrono::seconds kTransferTimeout{15};
+// In milliseconds: Qt 6.4 (Ubuntu 24.04) has no std::chrono overload
+constexpr int kTransferTimeoutMs = 15000;
 
 /// "decks-v0.2.0", and nothing else
 const QRegularExpression kTagPattern(QStringLiteral("^decks-v(\\d+)\\.(\\d+)\\.(\\d+)$"));
@@ -145,7 +145,7 @@ bool UpdateChecker::checkIfDue() {
     request.setRawHeader("X-GitHub-Api-Version", "2022-11-28");
     // GitHub asks for a User-Agent: the application's name and version only
     request.setRawHeader("User-Agent", QByteArrayLiteral("Decks/") + m_buildVersion.toUtf8());
-    request.setTransferTimeout(kTransferTimeout);
+    request.setTransferTimeout(kTransferTimeoutMs);
     m_pReply = m_pNetwork->get(request);
     connect(m_pReply, &QNetworkReply::finished, this, &UpdateChecker::onFinished);
     return true;
