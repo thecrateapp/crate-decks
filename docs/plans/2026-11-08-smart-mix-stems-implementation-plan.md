@@ -370,6 +370,32 @@ Diego: "los stems que vayan solo si el cliente es Decks" (STEM-D5). Listen's `li
   - `resumes a partial download`;
   - `never stores outside the data directory`.
 
+### ST4.PR3 · ONNX Runtime in the packages
+
+Decided by Diego on 2026-11-30: the first release ships stems complete, so local separation must work right after installing the AppImage, the `.deb`, the DMGs and the MSI. The model still downloads on first use, after the question (Diego, 2026-11-12).
+
+- **What each package bundles.** ONNX Runtime's CPU build (MIT) from Microsoft's NuGet package `Microsoft.ML.OnnxRuntime`, pinned by version and SHA-256 in `tools/crate-stems/fetch_onnxruntime.py`, which lays it out as `ONNXRUNTIME_ROOT`. 1.31.1 everywhere except the Intel DMG, which gets 1.23.2, the last release with a macOS x86_64 build. No proprietary GPU runtime is bundled (CUDA, TensorRT and DirectML are other packages):
+  - macOS: CPU and CoreML, a system framework; on Apple silicon also WebGPU over Metal, built into that library.
+  - Linux and Windows: CPU in this PR. Their GPU paths are ST4.PR4.
+- **Loaded at run time, not linked** (`crate::OnnxRuntimeLibrary` in `src/crate/inference/inferenceruntime.{h,cpp}`, with `ORT_API_MANUAL_INIT`). The library looks for its file where the packages install it, relative to the executable (next to it on Windows, `Contents/Frameworks` in the bundle, `lib/crate-decks/` on Linux), then where the build found it (development builds and `mixxx-test`). The bundled libraries need macOS 14 (Apple silicon) and 13.4 (Intel) while Decks supports macOS 11: linked, they would stop Decks from starting there. Loaded, a machine where they do not load starts Decks without local separation, and `AppStemSeparator` offers no model download there.
+- **Licence.** ONNX Runtime's `LICENSE` and `ThirdPartyNotices.txt` are installed with the other licences (`onnxruntime/`), About credits it, and `CRATE.md` says what is bundled.
+- **Proof in CI.** `--smoke-test` grows `--smoke-test-stems <model> --smoke-test-stems-audio <file>` (`src/crate/stems/stemsmoketest.{h,cpp}`): once the window is up, the installed package separates `src/test/stems/stem01/sin_mainmix.wav` (5 s) with the htdemucs model of `models-htdemucs-onnx-1` (`tools/crate-stems/fetch_model.py`, URL and hash from `ModelStore::builtInManifest()`) on the CPU, prints the ONNX Runtime it loaded and every provider's status, and exits with 4 if the stems are missing, not finite or silent. Every package job runs it on the installed package and checks that the library is the bundled one (and, on macOS, that CoreML is available). A build without ONNX Runtime rejects the option, and each package job checks `CRATE_INFERENCE=ON` after configuring.
+
+**Tests:**
+- `inferenceruntime_test.cpp`: `loads ONNX Runtime at run time`, `looks for the bundled library before the build one`, `reports a library that does not load`.
+- `appstemseparator_test.cpp`: `offers nothing when ONNX Runtime does not load`.
+- `stemsmoketest_test.cpp`: the stems checks (complete, finite, not silent) and a smoke separation with a mock model.
+- `smoketest_test.cpp`: the new options, and a build without local separation rejecting them.
+
+### ST4.PR4 · GPU providers in the packages (downloaded, never bundled)
+
+Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU everywhere, CoreML on macOS (a system framework). No proprietary GPU runtime is inside any package. After ST4.PR3, in its own PR:
+
+- **Linux CUDA.** Decks never installs CUDA. When the system already has CUDA 13 and cuDNN 9 (installed by the user with the NVIDIA driver and toolkit), Decks detects them (ST4.PR1) and, once, downloads ONNX Runtime's CUDA provider library (MIT) to its data folder, then separates on the GPU. Otherwise it uses the CPU, without asking. The packages then carry ONNX Runtime's GPU build of the main library, which runs on the CPU without that provider library.
+- **Windows DirectML.** The MSI ships the ONNX Runtime build that can use DirectML (MIT). `DirectML.dll` itself is downloaded on the first stem separation, after a question that shows its size, in the same dialog as the model question of ST5.PR2 (one dialog). Accepted: it is stored in Decks' data folder and used from then on. Declined: CPU.
+- **Downloads** go through `ModelStore` (size and SHA-256, resume, the data folder), with a fallback to the CPU on any failure and the reason logged.
+- **Tests:** detection and fallback with fakes (`InferenceSystem`, the mocked network). CI keeps the CPU smoke separation of ST4.PR3 on every package.
+
 ---
 
 ## ST5 · Crate Decks: separation, sidecar, analysis and sync

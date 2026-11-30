@@ -556,6 +556,20 @@ TEST_F(CrateBrandingTest, AboutCreditsTheSolarIcons) {
     EXPECT_TRUE(pAttribution->openExternalLinks());
 }
 
+#ifdef __CRATE_INFERENCE__
+TEST_F(CrateBrandingTest, AboutCreditsOnnxRuntimeWhenItShips) {
+    const DlgAbout about;
+
+    // The packages bundle ONNX Runtime (MIT) for local stem separation
+    const auto* pAttribution = about.findChild<QLabel*>(QStringLiteral("crate_attribution"));
+    ASSERT_NE(nullptr, pAttribution);
+    const QString text = pAttribution->text();
+    EXPECT_TRUE(text.contains(QStringLiteral("ONNX Runtime"))) << qPrintable(text);
+    EXPECT_TRUE(text.contains(QStringLiteral("Microsoft"))) << qPrintable(text);
+    EXPECT_TRUE(text.contains(QStringLiteral("MIT License"))) << qPrintable(text);
+}
+#endif
+
 #ifdef __CRATE__
 TEST_F(CrateBrandingTest, AboutHasTheFirstStartLook) {
     const DlgAbout about;

@@ -1020,12 +1020,12 @@ void CrateServerFeature::startLoading() {
 #ifdef __CRATE_INFERENCE__
     // Local separation: the htdemucs model downloads on first use, after a
     // question with its size
-    ModelStore::Dependencies models;
-    models.pDbConnectionPool = m_dependencies.pDbConnectionPool;
+    ModelStore::Dependencies modelStore;
+    modelStore.pDbConnectionPool = m_dependencies.pDbConnectionPool;
     m_pModelNetwork = std::make_unique<QNetworkAccessManager>();
-    models.pNetworkAccessManager = m_pModelNetwork.get();
-    models.dataDirectory = m_pConfig->getSettingsPath();
-    m_pModels = std::make_unique<ModelStore>(ModelStore::builtInManifest(), models);
+    modelStore.pNetworkAccessManager = m_pModelNetwork.get();
+    modelStore.dataDirectory = m_pConfig->getSettingsPath();
+    m_pModels = std::make_unique<ModelStore>(ModelStore::builtInManifest(), modelStore);
     AppStemSeparator::Options local;
     local.pModels = m_pModels.get();
     local.useGpu = [pPreferences] {

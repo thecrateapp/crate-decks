@@ -25,6 +25,9 @@
 #include "crate/ui/cratefirstrun.h"
 #include "crate/ui/updatenotice.h"
 #endif
+#ifdef __CRATE_INFERENCE__
+#include "crate/stems/stemsmoketest.h"
+#endif
 #include "errordialoghandler.h"
 #include "mixxxapplication.h"
 #ifdef MIXXX_USE_QML
@@ -124,15 +127,37 @@ int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
                 &MixxxMainWindow::initializationProgressUpdate);
 
         // Crate Decks: --smoke-test runs for a moment once the window is
-        // initialized, then shuts down through the usual window close
+        // initialized, then shuts down through the usual window close. With
+        // --smoke-test-stems it first separates a file with the bundled
+        // ONNX Runtime.
+#ifdef __CRATE_INFERENCE__
+        std::unique_ptr<crate::smoke::StemsSmokeTest> pStemsSmokeTest;
+        if (args.getSmokeTest() && !args.getSmokeTestStemsModel().isEmpty()) {
+            pStemsSmokeTest = std::make_unique<crate::smoke::StemsSmokeTest>(
+                    args.getSmokeTestStemsModel(), args.getSmokeTestStemsAudio());
+        }
+#endif
         if (args.getSmokeTest()) {
             QObject::connect(&mainWindow,
                     &MixxxMainWindow::initialized,
                     &mainWindow,
-                    [&mainWindow] {
-                        QTimer::singleShot(crate::smoke::kRunTime,
-                                &mainWindow,
-                                &QWidget::close);
+                    [&] {
+                        const auto close = [&mainWindow] {
+                            QTimer::singleShot(crate::smoke::kRunTime,
+                                    &mainWindow,
+                                    &QWidget::close);
+                        };
+#ifdef __CRATE_INFERENCE__
+                        if (pStemsSmokeTest) {
+                            QObject::connect(pStemsSmokeTest.get(),
+                                    &crate::smoke::StemsSmokeTest::finished,
+                                    &mainWindow,
+                                    close);
+                            pStemsSmokeTest->start();
+                            return;
+                        }
+#endif
+                        close();
                     });
         }
 
@@ -184,6 +209,11 @@ int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
 
             qDebug() << "Running Mixxx";
             exitCode = pApp->exec();
+#ifdef __CRATE_INFERENCE__
+            if (exitCode == 0 && pStemsSmokeTest && !pStemsSmokeTest->passed()) {
+                exitCode = crate::smoke::kStemsFailedExitCode;
+            }
+#endif
         }
     }
     return exitCode;
@@ -284,6 +314,13 @@ int main(int argc, char * argv[]) {
             fprintf(stderr, "%s\n", qUtf8Printable(error));
             return kParseCmdlineArgsErrorExitCode;
         }
+    }
+    const QString stemsError = crate::smoke::stemsArgumentsError(args.getSmokeTest(),
+            args.getSmokeTestStemsModel(),
+            args.getSmokeTestStemsAudio());
+    if (!stemsError.isEmpty()) {
+        fprintf(stderr, "%s\n", qUtf8Printable(stemsError));
+        return kParseCmdlineArgsErrorExitCode;
     }
 
     // Set a unique thread object name

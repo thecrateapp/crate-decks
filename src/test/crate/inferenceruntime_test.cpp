@@ -120,6 +120,47 @@ TEST_F(InferenceRuntimeTest, RunsTinyOnnxFixtureOnCpu) {
     expectFixtureRuns(pSession.get());
 }
 
+// Decks loads ONNX Runtime at run time, so that a machine where it cannot
+// load (macOS older than the bundled library's minimum) still starts.
+TEST_F(InferenceRuntimeTest, LoadsOnnxRuntimeAtRunTime) {
+    QString error;
+
+    ASSERT_TRUE(crate::OnnxRuntimeLibrary::load(&error)) << error.toStdString();
+
+    EXPECT_TRUE(QFileInfo(crate::OnnxRuntimeLibrary::path()).isFile())
+            << crate::OnnxRuntimeLibrary::path().toStdString();
+    EXPECT_TRUE(InferenceRuntime::onnxRuntimeVersion().startsWith(QStringLiteral("1.")))
+            << InferenceRuntime::onnxRuntimeVersion().toStdString();
+}
+
+TEST_F(InferenceRuntimeTest, LooksForTheBundledLibraryBeforeTheBuildOne) {
+    const QString applicationDirectory = QDir::temp().filePath(QStringLiteral("decks/bin"));
+
+    const QStringList candidates = crate::OnnxRuntimeLibrary::candidates(applicationDirectory);
+
+    // The packages install it in their own tree, never in a system folder
+    ASSERT_EQ(2, candidates.size()) << candidates.join(QLatin1Char(' ')).toStdString();
+    EXPECT_TRUE(candidates.first().startsWith(QDir::temp().filePath(QStringLiteral("decks/"))))
+            << candidates.first().toStdString();
+    EXPECT_TRUE(QFileInfo(candidates.first()).fileName().contains(QStringLiteral("onnxruntime")))
+            << candidates.first().toStdString();
+    // Development builds and mixxx-test load the library the build found
+    EXPECT_TRUE(QFileInfo(candidates.last()).isFile()) << candidates.last().toStdString();
+}
+
+TEST_F(InferenceRuntimeTest, ReportsALibraryThatDoesNotLoad) {
+    const QString missing = QDir::temp().filePath(QStringLiteral("decks/no-onnxruntime.so"));
+    QString error;
+
+    EXPECT_FALSE(crate::OnnxRuntimeLibrary::probe(missing, &error));
+    EXPECT_TRUE(error.contains(QStringLiteral("no-onnxruntime"))) << error.toStdString();
+
+    // A file that is not a library at all
+    error.clear();
+    EXPECT_FALSE(crate::OnnxRuntimeLibrary::probe(fixturePath(), &error));
+    EXPECT_FALSE(error.isEmpty());
+}
+
 TEST_F(InferenceRuntimeTest, CpuIsAlwaysAvailable) {
     const InferenceRuntime runtime(InferenceRuntime::Options(),
             std::make_shared<FakeInferenceSystem>());
@@ -410,7 +451,8 @@ TEST_F(InferenceRuntimeTest, GpuMeasuresTheSeparationGraph) {
     options.providerLibraryDirectory = qEnvironmentVariable("CRATE_TEST_WEBGPU_PLUGIN_DIR");
     const InferenceRuntime runtime(options);
     std::vector<InferenceOutput> reference;
-    for (const InferenceProvider provider : runtime.availableProviders()) {
+    const QList<InferenceProvider> providers = runtime.availableProviders();
+    for (const InferenceProvider provider : providers) {
         QElapsedTimer timer;
         timer.start();
         QString error;

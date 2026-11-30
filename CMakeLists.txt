@@ -5756,8 +5756,10 @@ if(CRATE)
 
   # Local inference with ONNX Runtime (STEM-D7): on when ONNX Runtime is
   # found, off otherwise. ONNXRUNTIME_ROOT points at an ONNX Runtime release
-  # package, the directory with include/ and lib/. GPU runtimes come from the
-  # user's system at run time and are never part of the build.
+  # package, the directory with include/ and lib/
+  # (tools/crate-stems/fetch_onnxruntime.py lays out the one the packages
+  # bundle). GPU runtimes come from the user's system at run time and are
+  # never part of the build.
   set(
     ONNXRUNTIME_ROOT
     ""
@@ -5771,13 +5773,29 @@ if(CRATE)
     ENV ONNXRUNTIME_ROOT
     PATH_SUFFIXES include include/onnxruntime
   )
-  find_library(
-    ONNXRUNTIME_LIBRARY
-    onnxruntime
-    HINTS ${ONNXRUNTIME_ROOT}
-    ENV ONNXRUNTIME_ROOT
-    PATH_SUFFIXES lib lib64
-  )
+  # The shared library itself: Decks loads it at run time
+  # (crate::OnnxRuntimeLibrary) and does not link it, so that a machine where
+  # it cannot load still starts Decks.
+  if(WIN32)
+    find_file(
+      ONNXRUNTIME_LIBRARY
+      onnxruntime.dll
+      HINTS ${ONNXRUNTIME_ROOT}
+      ENV ONNXRUNTIME_ROOT
+      PATH_SUFFIXES lib bin
+      # Windows 11 has an onnxruntime.dll of its own in System32
+      NO_SYSTEM_ENVIRONMENT_PATH
+      NO_CMAKE_SYSTEM_PATH
+    )
+  else()
+    find_library(
+      ONNXRUNTIME_LIBRARY
+      onnxruntime
+      HINTS ${ONNXRUNTIME_ROOT}
+      ENV ONNXRUNTIME_ROOT
+      PATH_SUFFIXES lib lib64
+    )
+  endif()
   cmake_dependent_option(
     CRATE_INFERENCE
     "Crate local inference with ONNX Runtime (stems)"
@@ -5793,16 +5811,99 @@ if(CRATE)
         src/crate/inference/inferenceruntime.cpp
         src/crate/stems/appstemseparator.cpp
         src/crate/stems/stemseparator.cpp
+        src/crate/stems/stemsmoketest.cpp
     )
     # The application separates locally only with ONNX Runtime
     target_compile_definitions(mixxx-lib PUBLIC __CRATE_INFERENCE__)
+    # ONNX Runtime ships with Decks: next to the executable on Windows, in
+    # the bundle's Frameworks on macOS, and in a private folder of the
+    # installation on Linux (the .deb and the AppImage). Its MIT licence and
+    # notices go with the other licences.
+    if(APPLE AND MACOS_BUNDLE)
+      set(
+        CRATE_ONNXRUNTIME_INSTALL_DIR
+        "${MIXXX_INSTALL_PREFIX}/Contents/Frameworks"
+      )
+      set(CRATE_ONNXRUNTIME_INSTALL_NAME libonnxruntime.dylib)
+      # The executable is in Decks.app/Contents/MacOS
+      set(
+        CRATE_ONNXRUNTIME_INSTALLED_LIBRARY
+        "../Frameworks/libonnxruntime.dylib"
+      )
+    else()
+      if(WIN32)
+        set(CRATE_ONNXRUNTIME_INSTALL_DIR "${MIXXX_INSTALL_BINDIR}")
+        set(CRATE_ONNXRUNTIME_INSTALL_NAME onnxruntime.dll)
+      elseif(APPLE)
+        set(CRATE_ONNXRUNTIME_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/crate-decks")
+        set(CRATE_ONNXRUNTIME_INSTALL_NAME libonnxruntime.dylib)
+      else()
+        set(CRATE_ONNXRUNTIME_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/crate-decks")
+        # Its soname
+        set(CRATE_ONNXRUNTIME_INSTALL_NAME libonnxruntime.so.1)
+      endif()
+      file(
+        RELATIVE_PATH
+        CRATE_ONNXRUNTIME_INSTALLED_LIBRARY
+        "/prefix/${MIXXX_INSTALL_BINDIR}"
+        "/prefix/${CRATE_ONNXRUNTIME_INSTALL_DIR}/${CRATE_ONNXRUNTIME_INSTALL_NAME}"
+      )
+    endif()
+    file(REAL_PATH "${ONNXRUNTIME_LIBRARY}" CRATE_ONNXRUNTIME_LIBRARY_FILE)
+    install(
+      FILES "${CRATE_ONNXRUNTIME_LIBRARY_FILE}"
+      DESTINATION "${CRATE_ONNXRUNTIME_INSTALL_DIR}"
+      RENAME "${CRATE_ONNXRUNTIME_INSTALL_NAME}"
+      PERMISSIONS
+        OWNER_READ
+        OWNER_WRITE
+        OWNER_EXECUTE
+        GROUP_READ
+        GROUP_EXECUTE
+        WORLD_READ
+        WORLD_EXECUTE
+    )
+    get_filename_component(
+      CRATE_ONNXRUNTIME_PACKAGE_DIR
+      "${ONNXRUNTIME_INCLUDE_DIR}"
+      DIRECTORY
+    )
+    foreach(notice LICENSE ThirdPartyNotices.txt)
+      find_file(
+        CRATE_ONNXRUNTIME_${notice}
+        ${notice}
+        HINTS ${ONNXRUNTIME_ROOT}
+        ENV ONNXRUNTIME_ROOT
+        "${CRATE_ONNXRUNTIME_PACKAGE_DIR}"
+        NO_DEFAULT_PATH
+      )
+      if(CRATE_ONNXRUNTIME_${notice})
+        install(
+          FILES "${CRATE_ONNXRUNTIME_${notice}}"
+          DESTINATION "${MIXXX_INSTALL_LICENSEDIR}/onnxruntime"
+        )
+      else()
+        message(
+          WARNING
+          "ONNX Runtime's ${notice} not found: the packages need it"
+        )
+      endif()
+    endforeach()
     # Only the runtime sees ONNX Runtime's headers, so the rest of mixxx-lib
-    # compiles the same with and without it.
+    # compiles the same with and without it. It looks for the library where
+    # the packages install it, then where the build found it (development
+    # builds and mixxx-test).
     set_source_files_properties(
       src/crate/inference/inferenceruntime.cpp
-      PROPERTIES INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
+      PROPERTIES
+        INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
+        COMPILE_DEFINITIONS
+          "CRATE_ONNXRUNTIME_INSTALLED_LIBRARY=\"${CRATE_ONNXRUNTIME_INSTALLED_LIBRARY}\";CRATE_ONNXRUNTIME_BUILD_LIBRARY=\"${ONNXRUNTIME_LIBRARY}\""
     )
-    target_link_libraries(mixxx-lib PRIVATE "${ONNXRUNTIME_LIBRARY}")
+    if(UNIX AND NOT APPLE)
+      # dlopen()
+      target_link_libraries(mixxx-lib PRIVATE ${CMAKE_DL_LIBS})
+    endif()
     if(BUILD_TESTING)
       target_sources(
         mixxx-test
@@ -5810,6 +5911,7 @@ if(CRATE)
           src/test/crate/appstemseparator_test.cpp
           src/test/crate/inferenceruntime_test.cpp
           src/test/crate/stemseparator_test.cpp
+          src/test/crate/stemsmoketest_test.cpp
       )
     endif()
   else()

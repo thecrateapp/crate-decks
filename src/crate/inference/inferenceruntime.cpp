@@ -1,13 +1,18 @@
 #include "crate/inference/inferenceruntime.h"
 
+// Decks loads ONNX Runtime at run time (OnnxRuntimeLibrary) instead of
+// linking it: the C++ API gets its function table from Ort::InitApi().
+#define ORT_API_MANUAL_INIT
 #include <onnxruntime_cxx_api.h>
 #include <onnxruntime_session_options_config_keys.h>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <clocale>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -86,12 +91,20 @@ const QStringList kCudaSystemLibraries = {
 const QString kNvmlLibrary = QStringLiteral("libnvidia-ml.so.1");
 #endif
 
+#ifdef Q_OS_WIN
+using NativeLibraryHandle = HMODULE;
+#else
+using NativeLibraryHandle = void*;
+#endif
+
 /// A dynamic library, unloaded when this goes out of scope.
 class DynamicLibrary {
   public:
     explicit DynamicLibrary(const QString& fileName) {
 #ifdef Q_OS_WIN
-        m_handle = LoadLibraryW(reinterpret_cast<const wchar_t*>(fileName.utf16()));
+        // LoadLibrary needs backslashes in a path
+        const QString nativeName = QDir::toNativeSeparators(fileName);
+        m_handle = LoadLibraryW(reinterpret_cast<const wchar_t*>(nativeName.utf16()));
         if (!m_handle) {
             m_error = QStringLiteral("%1: error %2").arg(fileName).arg(GetLastError());
         }
@@ -122,6 +135,12 @@ class DynamicLibrary {
         return m_handle != nullptr;
     }
 
+    /// The handle of the library, which then stays loaded for the rest of
+    /// the process.
+    NativeLibraryHandle release() {
+        return std::exchange(m_handle, nullptr);
+    }
+
     const QString& error() const {
         return m_error;
     }
@@ -139,38 +158,61 @@ class DynamicLibrary {
     }
 
   private:
-#ifdef Q_OS_WIN
-    HMODULE m_handle = nullptr;
-#else
-    void* m_handle = nullptr;
-#endif
+    NativeLibraryHandle m_handle = nullptr;
     QString m_error;
 };
+
+/// ONNX Runtime once loaded, for the rest of the process.
+struct LoadedOnnxRuntime {
+    std::once_flag once;
+    bool loaded = false;
+    QString path;
+    /// Of the library (Ort::GetVersionString() needs it linked)
+    QString version;
+    QString error;
+    NativeLibraryHandle handle = nullptr;
+};
+
+LoadedOnnxRuntime& loadedOnnxRuntime() {
+    static LoadedOnnxRuntime library;
+    return library;
+}
+
+/// The API of ONNX Runtime in `library` (from `fileName`) with the version
+/// of the headers, or nullptr with the reason in `pError`. `pVersion`
+/// (optional) gets the library's version.
+const OrtApi* onnxRuntimeApi(const DynamicLibrary& library,
+        const QString& fileName,
+        QString* pError,
+        QString* pVersion = nullptr) {
+    if (!library.isLoaded()) {
+        *pError = library.error().isEmpty() ? fileName : library.error();
+        return nullptr;
+    }
+    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+    const auto getApiBase = library.resolve<GetApiBase>("OrtGetApiBase");
+    const OrtApiBase* const pBase = getApiBase ? getApiBase() : nullptr;
+    if (!pBase) {
+        *pError = QStringLiteral("%1 is not ONNX Runtime").arg(fileName);
+        return nullptr;
+    }
+    if (pVersion) {
+        *pVersion = QString::fromUtf8(pBase->GetVersionString());
+    }
+    const OrtApi* const pApi = pBase->GetApi(ORT_API_VERSION);
+    if (!pApi) {
+        *pError = QStringLiteral("%1 is ONNX Runtime %2, without the API version %3 of Decks")
+                          .arg(fileName, QString::fromUtf8(pBase->GetVersionString()))
+                          .arg(ORT_API_VERSION);
+    }
+    return pApi;
+}
 
 /// The directory of the loaded ONNX Runtime library, where it looks for its
 /// provider libraries.
 QString onnxRuntimeDirectory() {
-#ifdef Q_OS_WIN
-    HMODULE module = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                reinterpret_cast<LPCWSTR>(&OrtGetApiBase),
-                &module)) {
-        return QString();
-    }
-    wchar_t path[MAX_PATH];
-    const DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
-    if (length == 0 || length == MAX_PATH) {
-        return QString();
-    }
-    return QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).absolutePath();
-#else
-    Dl_info info;
-    if (dladdr(reinterpret_cast<void*>(&OrtGetApiBase), &info) == 0 || !info.dli_fname) {
-        return QString();
-    }
-    return QFileInfo(QFile::decodeName(info.dli_fname)).absolutePath();
-#endif
+    const QString path = OnnxRuntimeLibrary::path();
+    return path.isEmpty() ? QString() : QFileInfo(path).absolutePath();
 }
 
 /// Free memory of an NVIDIA GPU, from NVML. NVML comes with the driver and,
@@ -234,7 +276,7 @@ class ScopedCLocale {
         }
         std::setlocale(LC_ALL, "C");
 #else
-        static const locale_t cLocale = newlocale(LC_ALL_MASK, "C", static_cast<locale_t>(0));
+        static const locale_t cLocale = newlocale(LC_ALL_MASK, "C", nullptr);
         if (cLocale) {
             m_previous = uselocale(cLocale);
         }
@@ -262,7 +304,7 @@ class ScopedCLocale {
     int m_previousMode = 0;
     std::string m_previous;
 #else
-    locale_t m_previous = static_cast<locale_t>(0);
+    locale_t m_previous = nullptr;
 #endif
 };
 
@@ -322,8 +364,83 @@ QString inferenceProviderName(InferenceProvider provider) {
     return QString();
 }
 
+QStringList OnnxRuntimeLibrary::candidates(const QString& applicationDirectory) {
+    QStringList candidates;
+    // Set by CMakeLists.txt: where the packages install the library,
+    // relative to the executable, and the library the build found.
+#ifdef CRATE_ONNXRUNTIME_INSTALLED_LIBRARY
+    candidates.append(QDir::cleanPath(QDir(applicationDirectory)
+                    .filePath(QString::fromUtf8(CRATE_ONNXRUNTIME_INSTALLED_LIBRARY))));
+#else
+    Q_UNUSED(applicationDirectory);
+#endif
+#ifdef CRATE_ONNXRUNTIME_BUILD_LIBRARY
+    const QString buildLibrary =
+            QDir::cleanPath(QString::fromUtf8(CRATE_ONNXRUNTIME_BUILD_LIBRARY));
+    if (!candidates.contains(buildLibrary)) {
+        candidates.append(buildLibrary);
+    }
+#endif
+    return candidates;
+}
+
+bool OnnxRuntimeLibrary::load(QString* pError) {
+    LoadedOnnxRuntime& library = loadedOnnxRuntime();
+    std::call_once(library.once, [&library] {
+        QStringList errors;
+        const QStringList files = candidates(QCoreApplication::applicationDirPath());
+        for (const QString& file : files) {
+            if (!QFileInfo(file).isFile()) {
+                errors.append(QStringLiteral("%1 does not exist").arg(file));
+                continue;
+            }
+            DynamicLibrary dynamicLibrary(file);
+            QString error;
+            QString version;
+            const OrtApi* const pApi = onnxRuntimeApi(dynamicLibrary, file, &error, &version);
+            if (!pApi) {
+                errors.append(error);
+                continue;
+            }
+            Ort::InitApi(pApi);
+            library.handle = dynamicLibrary.release();
+            library.path = file;
+            library.version = version;
+            library.loaded = true;
+            kLogger.info() << "ONNX Runtime" << version << "from" << file;
+            return;
+        }
+        library.error = errors.isEmpty() ? QStringLiteral("this build has no ONNX Runtime")
+                                         : errors.join(QStringLiteral("; "));
+        kLogger.warning() << "ONNX Runtime does not load:" << library.error;
+    });
+    if (!library.loaded && pError) {
+        *pError = library.error;
+    }
+    return library.loaded;
+}
+
+QString OnnxRuntimeLibrary::path() {
+    LoadedOnnxRuntime& library = loadedOnnxRuntime();
+    // After load(): call_once makes its writes visible to every thread
+    return load() ? library.path : QString();
+}
+
+bool OnnxRuntimeLibrary::probe(const QString& fileName, QString* pError) {
+    const DynamicLibrary library(fileName);
+    QString error;
+    const bool ok = onnxRuntimeApi(library, fileName, &error) != nullptr;
+    if (!ok && pError) {
+        *pError = error;
+    }
+    return ok;
+}
+
 QStringList InferenceSystem::builtProviders() const {
     QStringList providers;
+    if (!OnnxRuntimeLibrary::load()) {
+        return providers;
+    }
     try {
         for (const std::string& provider : Ort::GetAvailableProviders()) {
             providers.append(QString::fromStdString(provider));
@@ -379,6 +496,9 @@ InferenceRuntime::InferenceRuntime(const Options& options, std::shared_ptr<Infer
         : m_options(options),
           m_pSystem(pSystem ? std::move(pSystem) : std::make_shared<InferenceSystem>()),
           m_pImpl(std::make_unique<Impl>()) {
+    if (!OnnxRuntimeLibrary::load(&m_loadError)) {
+        return;
+    }
     m_pImpl->pEnv = std::make_shared<Ort::Env>(
             ORT_LOGGING_LEVEL_WARNING, "crate", &logOrtMessage, nullptr);
 }
@@ -386,7 +506,10 @@ InferenceRuntime::InferenceRuntime(const Options& options, std::shared_ptr<Infer
 InferenceRuntime::~InferenceRuntime() = default;
 
 QString InferenceRuntime::onnxRuntimeVersion() {
-    return QString::fromStdString(Ort::GetVersionString());
+    if (!OnnxRuntimeLibrary::load()) {
+        return QString();
+    }
+    return loadedOnnxRuntime().version;
 }
 
 QList<InferenceProvider> InferenceRuntime::availableProviders() const {
@@ -439,6 +562,10 @@ InferenceSessionConfig InferenceRuntime::sessionConfig(Provider provider) const 
 InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const {
     InferenceProviderStatus status;
     status.provider = provider;
+    if (!m_pImpl->pEnv) {
+        status.reason = QStringLiteral("ONNX Runtime does not load: %1").arg(m_loadError);
+        return status;
+    }
     const QStringList built = m_pSystem->builtProviders();
     switch (provider) {
     case Provider::Cpu:
@@ -549,6 +676,12 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
         Provider preferred,
         qint64 requiredVramBytes,
         QString* pError) const {
+    if (!m_pImpl->pEnv) {
+        if (pError) {
+            *pError = QStringLiteral("ONNX Runtime does not load: %1").arg(m_loadError);
+        }
+        return nullptr;
+    }
     Provider provider = preferred;
     QString fallbackReason;
     if (preferred != Provider::Cpu) {
@@ -604,12 +737,21 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
                 options.AppendExecutionProvider_CUDA_V2(*cudaOptions);
                 break;
             }
-            case Provider::DirectMl:
+            case Provider::DirectMl: {
 #ifdef CRATE_INFERENCE_DIRECTML
-                Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(
-                        options, m_options.deviceId));
+                // Exported by the DirectML build of ONNX Runtime, which is
+                // loaded at run time
+                using AppendDml = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
+                const auto appendDml = reinterpret_cast<AppendDml>(
+                        GetProcAddress(loadedOnnxRuntime().handle,
+                                "OrtSessionOptionsAppendExecutionProvider_DML"));
+                if (!appendDml) {
+                    throw Ort::Exception("this ONNX Runtime has no DirectML provider", ORT_FAIL);
+                }
+                Ort::ThrowOnError(appendDml(options, m_options.deviceId));
 #endif
                 break;
+            }
             case Provider::CoreMl:
                 options.AppendExecutionProvider("CoreML", {});
                 break;

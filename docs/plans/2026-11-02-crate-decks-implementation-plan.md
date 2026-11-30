@@ -2040,6 +2040,8 @@ Esquema previsto (se detallará en un plan propio cuando GU2 lo apruebe):
 
 **Gate G6 (Diego):** artefactos, notas, licencia (fuente enlazada, créditos a Mixxx; OFL de Roboto, Bricolage Grotesque y JetBrains Mono; atribución de Solar de los iconos Solar (CC BY 4.0) en About, `CRATE.md` y el paquete), canal de anuncio y skin `CrateDecks` (V2 y V3 completas) como predeterminada.
 
+**Decided (Diego, 2026-11-30):** the first release ships stems complete: ONNX Runtime in the packages, ST6 (sidecar playback, stem actions) and ST7 (local refinement); G6 waits for them and for STEM-G2. ONNX Runtime in the packages is ST4.PR3 of the [stems plan](2026-11-08-smart-mix-stems-implementation-plan.md), with its licence (MIT) in About, `CRATE.md` and the package; the GPU paths (CUDA's provider library downloaded on Linux when the system has CUDA, `DirectML.dll` downloaded on Windows after a question; Diego, 2026-11-30) are its ST4.PR4.
+
 ---
 
 ## Trabajo continuo
