@@ -58,6 +58,10 @@ class CmdlineArgs final {
     }
 #endif
     bool getSafeMode() const { return m_safeMode; }
+    /// Crate Decks: --smoke-test (crate/smoketest.h)
+    bool getSmokeTest() const {
+        return m_smokeTest;
+    }
     bool useColors() const {
         return m_useColors;
     }
@@ -123,6 +127,7 @@ class CmdlineArgs final {
     bool m_awareOfRisk;
 #endif
     bool m_safeMode;
+    bool m_smokeTest;
     bool m_useLegacyVuMeter;
     bool m_useLegacySpinny;
     bool m_debugAssertBreak;

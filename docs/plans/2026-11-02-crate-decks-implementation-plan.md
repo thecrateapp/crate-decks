@@ -1978,6 +1978,14 @@ Esquema previsto (se detallará en un plan propio cuando GU2 lo apruebe):
 - **El `.deb` no debe chocar con un Mixxx instalado.** Hoy instala `share/mixxx`, `share/doc/mixxx` y la regla udev `mixxx-usb-uaccess.rules` con los mismos nombres que el paquete de Mixxx. Antes del primer `.deb`, instalar los recursos en una ruta de Crate Decks, adaptando la búsqueda de `../share/mixxx` en `src/preferences/configobject.cpp` (F1.PR2 mantuvo `project(mixxx)` por eso). La AppImage no choca.
 - **Smoke test en CI:** arrancar con `QT_QPA_PLATFORM=offscreen --settingsPath /tmp/x` y comprobar que crea los ajustes y sale limpio (requiere un flag `--smoke-test` o similar; si no existe, añadirlo de forma mínima).
 
+**Implementado (F9.PR1, 2026-11-30)**, rama `feat/decks-linux-packages`. Desviaciones:
+
+- Los recursos ya se instalaban en `share/crate-decks` y `share/doc/crate-decks` desde BR2.PR3. Lo que aún chocaba era el paso de debhelper de Mixxx (`packaging/CPackDebInstall.cmake`): página de manual `mixxx.1`, regla udev `69-mixxx-usb-uaccess.rules`, documentación en `share/doc/mixxx`, `Replaces: mixxx-data` y la descripción de Mixxx. Decks tiene su propio paso en `packaging/deb/` (copyright, changelog, `crate-decks.1` y `69-crate-decks-usb-uaccess.rules`), sin `Replaces`, `Conflicts` ni `Provides`. `packaging/debian/` de Mixxx no se toca ni se usa.
+- El `.deb` se construye en el job de Ubuntu 24.04 de `crate-decks-build.yml`, así que lo prueba cada PR y no solo los tags. Ese job instala el `mixxx` de Ubuntu y el `.deb` uno junto al otro, falla si comparten algún fichero y arranca los dos (`mixxx --version`, `crate-decks --version` y `--smoke-test`). `crate-decks-release-linux.yml` (tags `decks-v*`) llama a ese workflow, comprueba la versión, escribe `SHA256SUMS-linux.txt` y crea una release en **borrador** con `docs/releases/<tag>.md`: la publica Diego en G6.
+- `--smoke-test` no se limita a salir: cierra los diálogos del arranque (en un runner no hay OpenGL ni tarjeta de sonido), deja correr la app 2 s después de inicializar la ventana y comprueba que la carpeta tiene `crate-decks.cfg`, `crate-decks.sqlite` y `crate-decks.log`. Cerrar en el mismo ciclo que `initialize()` revienta dentro de `QOpenGLWindow` en la plataforma offscreen (fallo heredado al que un usuario no llega). `MixxxMainWindow` emite una señal nueva, `initialized()`.
+- Los paquetes se llaman `crate-decks-<versión>-x86_64.{AppImage,deb}`, con la misma versión que `--version`.
+- La atribución y las licencias de los iconos Solar se instalan en `share/doc/crate-decks/solar-icons/` en todos los paquetes (G6).
+
 ### F9.PR2 · macOS
 
 - DMG firmado ad-hoc (sin secretos de Apple, como el desktop de Crate), en arm64 e Intel si el runner lo permite.
