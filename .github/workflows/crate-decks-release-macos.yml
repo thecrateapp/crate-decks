@@ -30,6 +30,7 @@ on:
       - "cmake/modules/BundleInstall.cmake.in"
       - "res/images/icons/*/apps/app.cratemusic.decks.png"
       - "src/crate/appidentity.*"
+      - "src/crate/smoketest.*"
       - "src/util/sandbox.*"
       - "tools/macos_buildenv.sh"
       - "tools/macos_release_buildenv.sh"
@@ -433,6 +434,34 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
 
+      - name: "Smoke test with --smoke-test"
+        # A whole start and a clean shutdown (src/crate/smoketest.h): Decks
+        # exits with 0 only if the folder holds the settings, the database
+        # and the log. The App Sandbox lets Decks write only in its
+        # container, so the throwaway folder is there. macOS has no timeout
+        # command: a watchdog stops a start that hangs.
+        run: |
+          SMOKE_SETTINGS="/Users/runner/Library/Containers/app.cratemusic.decks/Data/smoke-test"
+          "${APP}/Contents/MacOS/Decks" --smoke-test --settingsPath "${SMOKE_SETTINGS}" > smoke-test.log 2>&1 &
+          PID=$!
+          ( sleep 300; kill -9 "${PID}" 2>/dev/null ) &
+          WATCHDOG=$!
+          RC=0
+          wait "${PID}" || RC=$?
+          kill "${WATCHDOG}" 2>/dev/null || true
+          tail -n 30 smoke-test.log
+          ls -la "${SMOKE_SETTINGS}" || true
+          if [ "${RC}" != 0 ]; then
+            echo "FAIL: --smoke-test exited with ${RC}"
+            exit 1
+          fi
+          for file in crate-decks.cfg crate-decks.sqlite crate-decks.log; do
+            test -s "${SMOKE_SETTINGS}/${file}" || { echo "FAIL: ${file} missing"; exit 1; }
+          done
+          echo "SMOKE TEST OK"
+        env:
+          QT_QPA_PLATFORM: offscreen
+
       - name: "Upload the logs"
         if: always()
         uses: actions/upload-artifact@v7
@@ -440,6 +469,7 @@ jobs:
           name: macos-smoke-logs-${{ matrix.arch }}
           path: |
             smoke.log
+            smoke-test.log
             version.log
             ${{ env.DECKS_SETTINGS }}/crate-decks.log
           if-no-files-found: ignore
