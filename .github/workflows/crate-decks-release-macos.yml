@@ -94,17 +94,20 @@ jobs:
       - name: "Restore the build environment"
         # Mixxx's prebuilt dependencies: a 1.3 GB zip that CMake downloads
         # and checks against its SHA-256. The name changes with its content.
-        uses: actions/cache@v6
+        id: buildenv_cache
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.BUILDENV_BASEPATH }}/${{ env.BUILDENV_NAME }}.zip
           key: macos-buildenv-${{ env.BUILDENV_NAME }}
 
       - name: "Restore ccache cache"
+        # Keyed by run: every build saves what it compiled, even a failed
+        # or cancelled one, and the next run starts from the newest.
         id: ccache_cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ env.CACHE_BRANCH }}-${{ env.BUILDENV_NAME }}-${{ hashFiles('src/**', 'CMakeLists.txt', 'cmake/**') }}
+          key: ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ env.CACHE_BRANCH }}-${{ env.BUILDENV_NAME }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ env.CACHE_BRANCH }}-${{ env.BUILDENV_NAME }}
             ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ github.base_ref }}-${{ env.BUILDENV_NAME }}
@@ -143,10 +146,20 @@ jobs:
           -DCRATE=ON
           -L
 
+      - name: "Save the build environment"
+        # Right after CMake has downloaded and checked it, so that a failed
+        # build does not lose it
+        if: steps.buildenv_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.BUILDENV_BASEPATH }}/${{ env.BUILDENV_NAME }}.zip
+          key: ${{ steps.buildenv_cache.outputs.cache-primary-key }}
+
       - name: "Set up clang problem matcher"
         uses: ammaraskar/gcc-problem-matcher@0.3.0
 
       - name: "Build"
+        id: build
         run: cmake --build build
 
       - name: "Print compiler cache stats"
@@ -158,8 +171,10 @@ jobs:
       - name: "Save ccache cache"
         # Saved for pull requests too: this workflow does not run on pushes
         # to branches, and a macOS build without its cache takes an hour.
+        # Only after a build ran, so that a failed configure saves no empty
+        # cache.
         id: ccache_save
-        if: always() && steps.ccache_cache.outputs.cache-hit != 'true'
+        if: always() && steps.build.outcome != 'skipped' && steps.ccache_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
