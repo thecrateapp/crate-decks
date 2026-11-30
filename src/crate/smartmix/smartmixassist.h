@@ -27,6 +27,7 @@ class PlayerInfo;
 namespace crate {
 
 class CratePreferences;
+class StemEvidenceStore;
 
 /// The Smart Mix assist mode (plan F6.C-PR4, design D8): for a DJ who mixes
 /// by hand, the server's plan from the master deck to the other one, which
@@ -57,6 +58,12 @@ class CratePreferences;
 ///
 /// Its director is its own, not Auto DJ's (AutoDJSmartMixAdapter): the rule
 /// above keeps them from playing at the same time.
+///
+/// With local stem evidence (Options::pStemEvidence), the server's plan is
+/// refined on the decks' stems (LocalRefiner, plan ST7) as soon as the
+/// evidence of both tracks is known, and the assistant shows and plays the
+/// refinement (`SMART MIX · LOCAL`). Under the D15 timing rule it changes
+/// only while no transition is under way, or the director is still Armed.
 class SmartMixAssist : public QObject {
     Q_OBJECT
   public:
@@ -101,6 +108,16 @@ class SmartMixAssist : public QObject {
         SetHistory* pSetHistory = nullptr;
         /// Whether these decks have the default mixing EQ, on.
         std::function<bool(const QStringList& deckGroups)> defaultEqOn;
+        /// The decks' local stem evidence, for Decks' local refinement of
+        /// the plan (STEM-D10); not owned, and no refinement without it.
+        StemEvidenceStore* pStemEvidence = nullptr;
+        /// Whether a deck plays its track's stems (ST6), so that the
+        /// refinement may add stem actions; none does without it.
+        std::function<bool(const QString& group)> deckPlaysStems;
+        /// The director started the incoming track with a plan of this
+        /// `transition_source` (transitionSource()), for its play event.
+        std::function<void(const TrackPointer& pIncoming, const QString& transitionSource)>
+                transitionStarted;
         /// The master deck's group, or empty; the deck on air by default.
         std::function<QString()> masterDeck;
         /// The decks' positions; the engine's by default.
@@ -132,6 +149,11 @@ class SmartMixAssist : public QObject {
     /// (TransitionPlan::playable()).
     const std::optional<TransitionPlan>& plan() const {
         return m_plan;
+    }
+    /// What Decks' local refinement changed in the server's plan
+    /// (LocalRefiner::Result::changes); empty when plan() is the server's.
+    const QStringList& localChanges() const {
+        return m_localChanges;
     }
     /// The planner the plan was asked of (PlanContext::forServer()).
     QString plannerVersion() const {
@@ -195,6 +217,9 @@ class SmartMixAssist : public QObject {
     bool deckPlays(const QString& group) const;
     double durationMs(const QString& group) const;
     void setPlan(const TransitionPlan& plan);
+    /// Refines the plan on the decks' stems while it may still change.
+    void refineLocally();
+    void onDirectorStateChanged(SmartMixDirector::State state);
     void onAutoDjChanged(double value);
     void onDirectorFinished();
     SmartMixDirector::Options directorOptions() const;
@@ -220,6 +245,9 @@ class SmartMixAssist : public QObject {
     QString m_plannerVersion;
     QJsonObject m_context;
     std::optional<TransitionPlan> m_plan;
+    /// The server's plan of the edge, with its menu, which m_plan comes from.
+    std::optional<TransitionPlan> m_serverPlan;
+    QStringList m_localChanges;
     QString m_problem;
     qint64 m_latencyMs = 0;
     /// Counts the requests, so an old answer is not taken for a new edge.

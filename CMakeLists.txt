@@ -5546,6 +5546,7 @@ if(CRATE)
       src/crate/smartmix/sethistory.cpp
       src/crate/smartmix/smartmixassist.cpp
       src/crate/smartmix/smartmixdirector.cpp
+      src/crate/smartmix/stemevidencestore.cpp
       src/crate/smartmix/transitionplan.cpp
       src/crate/stems/resampler.cpp
       src/crate/stems/nistemexport.cpp
@@ -5678,6 +5679,7 @@ if(CRATE)
         src/test/crate/localrefiner_test.cpp
         src/test/crate/stemanalyzer_test.cpp
         src/test/crate/stemdsp_test.cpp
+        src/test/crate/stemevidencestore_test.cpp
         src/test/crate/stemjobs_test.cpp
         src/test/crate/stemsidecar_test.cpp
         src/test/crate/stemsync_test.cpp

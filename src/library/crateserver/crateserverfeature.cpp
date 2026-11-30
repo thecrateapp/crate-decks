@@ -52,6 +52,7 @@
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/sethistory.h"
 #include "crate/smartmix/smartmixassist.h"
+#include "crate/smartmix/stemevidencestore.h"
 #include "crate/stems/stemjobs.h"
 #ifdef __CRATE_INFERENCE__
 #include "crate/stems/appstemseparator.h"
@@ -899,6 +900,18 @@ void CrateServerFeature::startLoading() {
         };
         m_pSetHistory = std::make_unique<SetHistory>(std::move(history));
     }
+    if (!m_pStemEvidence) {
+        m_pStemEvidence = std::make_unique<StemEvidenceStore>();
+    }
+    // A Smart Mix transition's incoming track tells the server's history how
+    // it was planned (S6, STEM-D10)
+    const auto transitionStarted = [pServers = m_pServers](const TrackPointer& pIncoming,
+                                           const QString& transitionSource) {
+        if (writeback::HistoryReporter* pHistory =
+                        pServers ? pServers->historyReporter() : nullptr) {
+            pHistory->noteTransition(pIncoming, transitionSource);
+        }
+    };
     // Both play the decks: without their tracks there is no Smart Mix
     if (PlayerInfo* const pPlayerInfo = m_dependencies.pPlayerInfo) {
         AutoDJSmartMixAdapter::Options smartMix;
@@ -912,6 +925,8 @@ void CrateServerFeature::startLoading() {
         smartMix.capabilitiesOf = capabilitiesOf;
         smartMix.defaultEqOn = defaultEqOn;
         smartMix.pSetHistory = m_pSetHistory.get();
+        smartMix.pStemEvidence = m_pStemEvidence.get();
+        smartMix.transitionStarted = transitionStarted;
         m_pSmartMix = std::make_unique<AutoDJSmartMixAdapter>(std::move(smartMix));
         SmartMixAssist::Options assist;
         assist.pPlayerInfo = pPlayerInfo;
@@ -921,6 +936,8 @@ void CrateServerFeature::startLoading() {
         assist.capabilitiesOf = capabilitiesOf;
         assist.defaultEqOn = defaultEqOn;
         assist.pSetHistory = m_pSetHistory.get();
+        assist.pStemEvidence = m_pStemEvidence.get();
+        assist.transitionStarted = transitionStarted;
         m_pAssist = std::make_unique<SmartMixAssist>(std::move(assist));
     }
     if (m_pAssistPanel) {

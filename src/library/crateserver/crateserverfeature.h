@@ -53,6 +53,7 @@ class LocalStemSeparator;
 class PlanClient;
 class ModelStore;
 class SetHistory;
+class StemEvidenceStore;
 class SmartMixAssist;
 class StemJobs;
 class StemSync;
@@ -399,6 +400,8 @@ class CrateServerFeature : public LibraryFeature {
     std::map<QString, std::unique_ptr<PlanClient>> m_planClients;
     /// The transitions Auto DJ and the assistant played, for smart-mix-v3
     std::unique_ptr<SetHistory> m_pSetHistory;
+    /// The decks' local stem evidence, for both refinements (plan ST7)
+    std::unique_ptr<StemEvidenceStore> m_pStemEvidence;
     std::unique_ptr<AutoDJSmartMixAdapter> m_pSmartMix;
     std::unique_ptr<SmartMixAssist> m_pAssist;
     std::unique_ptr<CrateSessionPins> m_pSessionPins;

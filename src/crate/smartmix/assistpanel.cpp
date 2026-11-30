@@ -179,7 +179,8 @@ QWidget* AssistPanel::makeHead() {
     pIcon->setPixmap(QIcon(designPath() + QStringLiteral("icons/magic-wand_active.svg"))
                     .pixmap(iconSize, iconSize));
     pRow->addWidget(pIcon);
-    pRow->addWidget(monoLabel(tr("Smart Mix"), QStringLiteral("MonoAssistEyebrow"), pHead));
+    m_pEyebrow = monoLabel(tr("Smart Mix"), QStringLiteral("MonoAssistEyebrow"), pHead);
+    pRow->addWidget(m_pEyebrow);
     m_pDecks = monoLabel(QString(), QStringLiteral("MonoAssistDecks"), pHead);
     pRow->addWidget(m_pDecks);
     pRow->addStretch(1);
@@ -554,6 +555,9 @@ void AssistPanel::showAssist() {
     const std::optional<TransitionPlan> plan =
             pAssist ? pAssist->plan() : std::optional<TransitionPlan>();
     const bool showsPlan = plan.has_value();
+    // The plan's origin: the server's, or Decks' local refinement of it
+    const bool local = showsPlan && plan->source == TransitionPlan::Source::DecksLocal;
+    m_pEyebrow->setText(local ? tr("Smart Mix") + kSeparator + tr("Local") : tr("Smart Mix"));
     m_pReadings->setVisible(showsPlan);
     m_pMeta->setVisible(showsPlan);
     m_pLength->setVisible(showsPlan);
@@ -610,6 +614,15 @@ void AssistPanel::showAssist() {
         if (plan->hasBassHandoff()) {
             modeParts.append(tr("bass handoff"));
         }
+        if (plan->stemActions.muteOutgoingVocals) {
+            modeParts.append(tr("%1 vocals muted").arg(out));
+        }
+        if (plan->stemActions.drumsOnlyEntry) {
+            modeParts.append(tr("%1 enters on drums").arg(in));
+        }
+        if (plan->stemActions.bassOnStems) {
+            modeParts.append(tr("bass swap on stems"));
+        }
         if (plan->fallbackReason) {
             modeParts.append(tr("fell back: %1")
                             .arg(toString(*plan->fallbackReason).replace('_', ' ')));
@@ -665,6 +678,10 @@ void AssistPanel::showAssist() {
         }
         if (plan->stemsUsed) {
             planner.append(tr("stems"));
+        }
+        if (local) {
+            // Refined on the decks' own stems
+            planner.append(tr("local"));
         }
         m_metadata.value(tr("Planner"))->setText(planner.join(kSeparator));
         m_readings.value(tr("Confidence"))->setText(QString::number(plan->confidence, 'f', 2));
@@ -917,6 +934,10 @@ QString AssistPanel::modeText() const {
 
 QString AssistPanel::stateText() const {
     return m_pStateRow->isVisibleTo(this) ? m_pState->text() : QString();
+}
+
+QString AssistPanel::eyebrowText() const {
+    return m_pEyebrow->text();
 }
 
 QString AssistPanel::metadata(const QString& key) const {
