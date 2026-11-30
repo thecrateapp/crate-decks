@@ -189,6 +189,34 @@ TEST_F(CrateBrandingTest, DefaultSettingsPathIsNotMixxxs) {
 #endif
 }
 
+// Plan F9.PR2: on macOS the settings folder is fixed in the App Sandbox
+// container of Decks' bundle id, sandboxed or not, so that signed and
+// unsigned builds share it. Mixxx's Sandbox::migrateOldSettings() fixed it in
+// Mixxx's container and moved Mixxx's old settings folder there: Decks would
+// have taken over the settings and the library of an installed Mixxx.
+// TEST_GAP: Sandbox::migrateOldSettings(), which reads the user name and
+// calls this, only builds on macOS; the macOS job of
+// .github/workflows/crate-decks-release-macos.yml starts the bundle with
+// a Mixxx settings folder in place and checks that it stays untouched.
+TEST_F(CrateBrandingTest, MacosSettingsPathIsDecksOwnContainer) {
+    EXPECT_QSTRING_EQ(QStringLiteral("app.cratemusic.decks"),
+            QString::fromUtf8(crate::kBundleIdentifier));
+    EXPECT_QSTRING_EQ(
+            QStringLiteral("/Users/dj/Library/Containers/app.cratemusic.decks/Data/"
+                           "Library/Application Support/Crate/Crate Decks"),
+            crate::macosSettingsPath(QStringLiteral("dj")));
+
+    const QString path = crate::macosSettingsPath(QStringLiteral("dj"));
+    EXPECT_FALSE(path.contains(QStringLiteral("mixxx"), Qt::CaseInsensitive))
+            << qPrintable(path);
+
+    // No user, or a name that would leave /Users: no folder at all
+    EXPECT_TRUE(crate::macosSettingsPath(QString()).isEmpty());
+    EXPECT_TRUE(crate::macosSettingsPath(QStringLiteral("../dj")).isEmpty());
+    EXPECT_TRUE(crate::macosSettingsPath(QStringLiteral("dj/x")).isEmpty());
+    EXPECT_TRUE(crate::macosSettingsPath(QStringLiteral("..")).isEmpty());
+}
+
 // Plan BR2: Decks never reads, moves or deletes the settings of a Mixxx
 // installed on the same computer. Mixxx's upgrade moved its pre-1.7 files
 // from the home folder into the settings folder (and on macOS and Windows
