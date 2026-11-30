@@ -8,6 +8,9 @@
 #include <stdexcept>
 
 #include "crate/appidentity.h"
+#ifdef __CRATE__
+#include "crate/cache/progressiveregistry.h"
+#endif
 #include "library/export/engineprimeexportrequest.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
@@ -377,8 +380,13 @@ void exportCrate(
     // Adding to a crate is idempotent, i.e. it doesn't matter if the track is
     // already in the crate.
     for (const auto& trackId : trackIds) {
-        const auto extTrack = *mixxxToExtTrackMap[trackId];
-        extCrate.add_track(extTrack);
+        // Decks: a track that was not exported (an unsupported file type, or
+        // a file still downloading) is left out
+        const auto it = mixxxToExtTrackMap.constFind(trackId);
+        if (it == mixxxToExtTrackMap.cend() || !it.value()) {
+            continue;
+        }
+        extCrate.add_track(*it.value());
     }
 }
 
@@ -402,8 +410,17 @@ void exportPlaylist(
     // Loop through all track ids and add.  If the playlist already existed,
     // clear out all prior entries.
     extPlaylist.clear_tracks();
+    // Decks: a track that was not exported (an unsupported file type, or a
+    // file still downloading) is left out
+    const auto isExported = [&mixxxToExtTrackMap](const TrackId& trackId) {
+        const auto it = mixxxToExtTrackMap.constFind(trackId);
+        return it != mixxxToExtTrackMap.cend() && it.value().has_value();
+    };
     if (pDb->supports_feature(djinterop::feature::playlists_support_duplicate_tracks)) {
         for (const auto& trackId : trackIds) {
+            if (!isExported(trackId)) {
+                continue;
+            }
             const auto extTrack = *mixxxToExtTrackMap[trackId];
             extPlaylist.add_track_back(extTrack);
         }
@@ -412,7 +429,7 @@ void exportPlaylist(
         // times to the playlist, so (silently) omit duplicates.
         QSet<TrackId> trackIdsAdded;
         for (const auto& trackId : trackIds) {
-            if (!trackIdsAdded.contains(trackId)) {
+            if (isExported(trackId) && !trackIdsAdded.contains(trackId)) {
                 const auto extTrack = *mixxxToExtTrackMap[trackId];
                 extPlaylist.add_track_back(extTrack);
                 trackIdsAdded.insert(trackId);
@@ -655,6 +672,19 @@ void EnginePrimeExportJob::run() {
         }
 
         DEBUG_ASSERT(m_pLastLoadedTrack != nullptr);
+
+#ifdef __CRATE__
+        // Decks (plan F4b, decision 6): a file still downloading is not whole
+        if (crate::cache::ProgressiveRegistry::instance().isDownloading(
+                    m_pLastLoadedTrack->getFileInfo().location())) {
+            qInfo() << "Skipping track" << m_pLastLoadedTrack->getId().toString()
+                    << "as its file is still downloading";
+            m_pLastLoadedTrack.reset();
+            ++currProgress;
+            emit jobProgress(currProgress);
+            continue;
+        }
+#endif
 
         qInfo() << "Exporting track" << m_pLastLoadedTrack->getId().toString()
                 << "at" << m_pLastLoadedTrack->getFileInfo().location() << "...";

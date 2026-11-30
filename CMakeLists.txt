@@ -5506,6 +5506,7 @@ if(CRATE)
         src/test/crate/profilestore_test.cpp
         src/test/crate/progressivedownload_test.cpp
         src/test/crate/progressiveregistry_test.cpp
+        src/test/crate/trackexportwholefiles_test.cpp
         src/test/crate/rangemap_test.cpp
         src/test/crate/audiospan_test.cpp
         src/test/crate/progressiveguard_test.cpp
@@ -5612,6 +5613,16 @@ if(CRATE)
     endif()
   endif()
   # Decks' stem files and the NI STEM reader they go through (ST5.PR2)
+  # The Engine DJ export with tracks still downloading (F4b, decision 6). It
+  # reads the database it writes: the bundled libdjinterop, which mixxx-lib
+  # links privately, gives the test its headers
+  if(BUILD_TESTING AND ENGINEPRIME)
+    target_sources(mixxx-test PRIVATE src/test/crate/engineprimeexport_test.cpp)
+    if(TARGET mixxx-libdjinterop)
+      target_link_libraries(mixxx-test PRIVATE mixxx-libdjinterop)
+    endif()
+  endif()
+
   if(BUILD_TESTING AND STEM)
     target_sources(
       mixxx-test

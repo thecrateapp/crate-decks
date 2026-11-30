@@ -3,6 +3,9 @@
 #include <QDebug>
 #include <QFileInfo>
 
+#ifdef __CRATE__
+#include "crate/cache/progressiveregistry.h"
+#endif
 #include "moc_trackexportworker.cpp"
 #include "track/track.h"
 #include "util/logger.h"
@@ -40,6 +43,13 @@ QMap<QString, mixxx::FileInfo> createCopylist(const TrackPointerList& tracks) {
             // Skip file
             continue;
         }
+#ifdef __CRATE__
+        // Decks (plan F4b, decision 6): a file still downloading is not whole
+        if (crate::cache::ProgressiveRegistry::instance().isDownloading(fileInfo.location())) {
+            kLogger.warning() << "Skipping a file still downloading while exporting" << fileInfo;
+            continue;
+        }
+#endif
 
         const auto fileName = fileInfo.fileName();
         auto destFileName = fileName;
