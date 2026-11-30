@@ -79,7 +79,7 @@ QString macosSettingsPath(const QString& userName) {
         return QString();
     }
     // QDir::homePath() is the container's home when sandboxed: build the
-    // path from the user name, as Mixxx did.
+    // path from the user name.
     return QStringLiteral("/Users/") + userName + QStringLiteral("/Library/Containers/") +
             QString::fromUtf8(kBundleIdentifier) +
             QStringLiteral("/Data/Library/Application Support/") +

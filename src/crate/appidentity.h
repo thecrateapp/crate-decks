@@ -103,9 +103,10 @@ QString dataLocation(QStandardPaths::StandardLocation type);
 /// "/Users/<user>/Library/Containers/app.cratemusic.decks/Data/Library/
 /// Application Support/Crate/Crate Decks". It is the folder that
 /// QStandardPaths::AppLocalDataLocation gives a sandboxed build, fixed so
-/// that unsandboxed (unsigned) builds use the same one. It never is Mixxx's,
-/// and nothing is migrated into it (kReadsMixxxSettings). Empty for an
-/// empty user name or one that is not a single path component.
+/// that unsandboxed (unsigned) builds use the same one. It is never another
+/// application's container, and nothing is migrated into it
+/// (kReadsMixxxSettings). Empty for an empty user name or one that is not a
+/// single path component.
 QString macosSettingsPath(const QString& userName);
 
 /// The X11 WM_CLASS property of every window: kDesktopFileName as the
