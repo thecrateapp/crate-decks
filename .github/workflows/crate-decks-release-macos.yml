@@ -124,6 +124,7 @@ jobs:
           -DWARNINGS_FATAL=ON
           -DDEBUG_ASSERTIONS_FATAL=OFF
           -DBUILD_TESTING=OFF
+          -DBUILD_BENCH=OFF
           -DMACOS_BUNDLE=ON
           -DQT6=ON
           -DCOREAUDIO=ON
