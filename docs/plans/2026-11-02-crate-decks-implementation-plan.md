@@ -1985,6 +1985,18 @@ Esquema previsto (se detallará en un plan propio cuando GU2 lo apruebe):
 - **Bloqueante antes del primer build de macOS que alguien ejecute:** `Sandbox::migrateOldSettings()` (`src/util/sandbox.cpp`, llamado desde `main.cpp` y `coreservices.cpp` si no hay `--settingsPath`) fija la carpeta de ajustes en `~/Library/Containers/org.mixxx.mixxx/Data/Library/Application Support/Mixxx` y mueve ahí `~/Library/Application Support/Mixxx`. En un Mac con Mixxx instalado, Crate Decks se quedaría con sus ajustes y su base de datos. Hay que derivar la carpeta de la identidad de la app (`app.cratemusic.decks`) y no migrar nunca los ajustes de Mixxx.
 - Documentar el aviso de Gatekeeper.
 
+**Implemented (F9.PR2, 2026-11-30).** Branch `feat/decks-macos-package`. As the list says, with these differences:
+
+- **Settings folder.** `Sandbox::migrateOldSettings()` keeps its name (so `main.cpp` and `coreservices.cpp` stay untouched) but only returns `crate::macosSettingsPath()`: `/Users/<user>/Library/Containers/app.cratemusic.decks/Data/Library/Application Support/Crate/Crate Decks`, sandboxed or not, with no dialog and no migration. The path is tested on Linux (`CrateBrandingTest.MacosSettingsPathIsDecksOwnContainer`); the macOS job starts the app with Mixxx's old folder and container in place and checks they stay byte for byte.
+- **`Info.plist`.** macOS has no generic network usage string: the network one is `NSLocalNetworkUsageDescription` (macOS 15 asks before an app reaches the LAN, where a Crate server often is). Outgoing connections come from the existing `com.apple.security.network.client` entitlement. The bundle is `Decks.app` (executable `Decks`); `CFBundleShortVersionString` is X.Y.Z only (last `decks-v` tag or `crate::kApplicationVersion`); `--version`, About and the DMG name carry the full build version.
+- **Icon.** No 1024 px source exists: the `.icns` is made at build time with `iconutil` from the Decks PNGs (16 to 512 px), replacing Mixxx's `res/osx/application.icns`.
+- **DMG.** CMake 3.22 (the version Mixxx's macOS CI pins) turned `LICENSE` into a licence agreement shown before mounting, opening with Mixxx's name; the DMG has none now, and the licences stay in the bundle. Both architectures build natively (`macos-15` for arm64, `macos-15-intel` for x86_64). The entitlements are Mixxx's (App Sandbox on), signed ad hoc.
+- **Fast math.** AppleClang rejects `std::numeric_limits<double>::infinity()` under Mixxx's `-ffast-math` (`-Wnan-infinity-disabled`). The Crate code now uses `util_isfinite()`/`util_isnan()` from `src/util/fpclassify.h`, as Mixxx requires; `std::isfinite()` there could already be folded away by GCC on Linux.
+- **Smoke start.** `--smoke-test` (F9.PR1) is not merged yet: the job starts `Decks.app` offscreen without `--settingsPath`, waits for its log, lets it run 20 s and stops it. When `--smoke-test` lands, the job can use it.
+- **Not in the DMG.** `mixxx-test` is not built on macOS (it runs on Linux), and ONNX Runtime is not in Mixxx's macOS dependencies, so local stem separation (`CRATE_INFERENCE`) is off.
+- **Release.** On a `decks-v*` tag a separate job with `contents: write` attaches both DMGs to the tag's release, created as a draft if missing. Never run: no tag exists.
+- **Gatekeeper.** [docs/releases/macos-gatekeeper.md](../releases/macos-gatekeeper.md), for the release notes.
+
 ### F9.PR3 · Windows
 
 - MSI sin firma o con la firma que haya disponible. Si no hay firma, documentar SmartScreen.
