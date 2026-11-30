@@ -20,8 +20,13 @@ endfunction()
 
 # The product version is the one of src/crate/appidentity.h.
 crate_decks_product_version("${SOURCE_DIR}" product_version)
-if(NOT product_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
-  message(SEND_ERROR "product version '${product_version}' is not X.Y.Z")
+if(
+  NOT
+    product_version
+      MATCHES
+      "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z][0-9A-Za-z.]*)?$"
+)
+  message(SEND_ERROR "product version '${product_version}' is not X.Y.Z[-pre]")
 endif()
 
 # crate_decks_version(): like crate::buildVersion()
@@ -35,6 +40,8 @@ foreach(
   "1a2b3c4d5e-modified|0.1.0-dev+g1a2b3c4d5e-modified"
   "|0.1.0-unknown"
   "2.7-alpha-460-g1a2b3c4|0.1.0-unknown"
+  "decks-v1.0.0-beta|1.0.0-beta"
+  "decks-v1.0.0-beta-5-g1a2b3c4|1.0.0-beta-5-g1a2b3c4"
 )
   string(REPLACE "|" ";" case "${case}")
   list(GET case 0 describe)
@@ -55,6 +62,10 @@ foreach(
   "0.2.3-5-g1a2b3c4-modified|0.2.3.5"
   "0.2.0-beta|0.2.0"
   "255.255.65535-65535-g1a2b3c4|255.255.65535.65535"
+  "1.0.0-beta|1.0.0"
+  "1.0.0-beta-5-g1a2b3c4|1.0.0.5"
+  "1.0.0-beta.2-3-g1a2b3c4-modified|1.0.0.3"
+  "1.0.0-beta-dev+g1a2b3c4d5e|1.0.0"
 )
   string(REPLACE "|" ";" case "${case}")
   list(GET case 0 version)
@@ -62,6 +73,51 @@ foreach(
   crate_decks_numeric_version("${version}" numeric)
   expect_eq("crate_decks_numeric_version(${version})" "${expected}" "${numeric}")
 endforeach()
+
+# A development build of a prerelease product version comes before it
+crate_decks_version("1a2b3c4d5e" "1.0.0-beta" version)
+expect_eq("crate_decks_version(1a2b3c4d5e, 1.0.0-beta)" "1.0.0-beta-dev+g1a2b3c4d5e" "${version}")
+
+# crate_decks_debian_version(): dpkg's order must follow the builds' order.
+# "~" sorts before the end of the version and "+" after it.
+set(
+  debian_cases
+  "1.0.0-beta-dev+g1a2b3c4d5e|1.0.0~beta~dev+g1a2b3c4d5e"
+  "1.0.0-beta-unknown|1.0.0~beta~unknown"
+  "1.0.0-beta|1.0.0~beta"
+  "1.0.0-beta-5-g1a2b3c4|1.0.0~beta+r5+g1a2b3c4"
+  "1.0.0-dev+g1a2b3c4d5e|1.0.0~dev+g1a2b3c4d5e"
+  "1.0.0|1.0.0"
+  "1.0.0-5-g1a2b3c4|1.0.0+r5+g1a2b3c4"
+  "1.0.0-5-g1a2b3c4-modified|1.0.0+r5+g1a2b3c4+modified"
+)
+set(debian_versions "")
+foreach(case ${debian_cases})
+  string(REPLACE "|" ";" case "${case}")
+  list(GET case 0 version)
+  list(GET case 1 expected)
+  crate_decks_debian_version("${version}" debian)
+  expect_eq("crate_decks_debian_version(${version})" "${expected}" "${debian}")
+  list(APPEND debian_versions "${debian}")
+endforeach()
+# The cases are in build order (the last two equal but for the modified mark)
+find_program(DPKG dpkg)
+if(DPKG)
+  list(LENGTH debian_versions count)
+  math(EXPR last "${count} - 3")
+  foreach(i RANGE 0 ${last})
+    math(EXPR j "${i} + 1")
+    list(GET debian_versions ${i} lower)
+    list(GET debian_versions ${j} higher)
+    execute_process(
+      COMMAND "${DPKG}" --compare-versions "${lower}" lt "${higher}"
+      RESULT_VARIABLE result
+    )
+    if(NOT result EQUAL 0)
+      message(SEND_ERROR "dpkg does not order ${lower} before ${higher}")
+    endif()
+  endforeach()
+endif()
 
 # A version that is not numeric, or does not fit Windows Installer's limits,
 # stops the build instead of producing an installer that cannot upgrade.

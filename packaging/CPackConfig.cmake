@@ -21,35 +21,10 @@ set(
 )
 set(CPACK_SOURCE_PACKAGE_FILE_NAME "${CPACK_PACKAGE_FILE_NAME}-source")
 
-# The upstream version must not contain hyphen
-# . for normal versioning + for advance and ~ for decline the version
-# dpkg --compare-versions 2.3~alpha~1234~g8163 lt 2.3~beta~1234~g8163 && echo true
-# dpkg --compare-versions 2.3~beta~1234~g8163 lt 2.3.0 && echo true
-# dpkg --compare-versions 2.3.0 lt 2.3.0+2345+g163  && echo true
-# Crate Decks: the builds before a decks-vX.Y.Z tag ("-dev+g") come before the
-# version too: 0.1.0~dev+g8163 < 0.1.0.
-if(PACKAGE_VERSION MATCHES "^[0-9]+\\.[0-9]+[A-Za-z0-9.+~-]*$")
-  if(PACKAGE_VERSION MATCHES "(alpha|beta|-dev\\+g)")
-    string(REPLACE "-" "~" CPACK_DEBIAN_PACKAGE_VERSION "${PACKAGE_VERSION}")
-  else()
-    string(REPLACE "-g" "+g" CPACK_DEBIAN_PACKAGE_VERSION "${PACKAGE_VERSION}")
-    string(
-      REPLACE
-      "-"
-      "+r"
-      CPACK_DEBIAN_PACKAGE_VERSION
-      "${CPACK_DEBIAN_PACKAGE_VERSION}"
-    )
-  endif()
-else()
-  string(
-    REPLACE
-    "-"
-    "~"
-    CPACK_DEBIAN_PACKAGE_VERSION
-    "${CRATE_APPLICATION_VERSION}"
-  )
-endif()
+# Crate Decks: the .deb's version orders the builds as dpkg sees them
+# (crate_decks_debian_version(): 1.0.0~beta~dev+g<hash> < 1.0.0~beta <
+# 1.0.0~beta+r5+g<hash> < 1.0.0).
+crate_decks_debian_version("${PACKAGE_VERSION}" CPACK_DEBIAN_PACKAGE_VERSION)
 
 if(CPACK_GENERATOR STREQUAL "DEB")
   set(CPACK_INSTALL_SCRIPT ${CPACK_DEBIAN_INSTALL_SCRIPT})
