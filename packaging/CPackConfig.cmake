@@ -75,3 +75,11 @@ if(CPACK_GENERATOR STREQUAL "AppImage")
   # the Icon= key in the desktop file (the app id).
   set(CPACK_PACKAGE_ICON "${CPACK_CRATE_APP_ID}.png")
 endif()
+
+if(CPACK_GENERATOR STREQUAL "WIX")
+  # Crate Decks: the MSI's ProductVersion is Decks' version in numbers
+  # (X.Y.Z, or X.Y.Z.N after a tag), never the version of the Mixxx base
+  # (CMAKE_PROJECT_VERSION), so that every Decks installer upgrades the
+  # installed one. The file name keeps the full version.
+  crate_decks_numeric_version("${PACKAGE_VERSION}" CPACK_PACKAGE_VERSION)
+endif()
