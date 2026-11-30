@@ -1,16 +1,10 @@
-<!--
-Release notes of decks-v1.0.0-beta: the body of the GitHub release
-(.github/workflows/crate-decks-release-*.yml use it as --notes-file /
-body_path). The workflows only create a draft; Diego fills the TODO(G6)
-parts, removes this comment and publishes the release at gate G6.
--->
-
 # Decks 1.0.0-beta
 
 Decks is desktop DJ software that uses your [Crate](https://cratemusic.app) server as its library and its brain.
 This is its first release.
 
-TODO(G6): two or three sentences on what this release does and does not do yet (the roadmap in README.md).
+Browse and search your Crate library next to your local music, load any Crate track into a deck with Crate's cues, get compatible tracks, Radio and Music Paths from Crate's recommendations, and let Smart Mix plan the transitions that Decks plays in Auto DJ or as guidance while you mix. What you play, like, rate and correct goes back to Crate.
+It is a beta: stems do not play in the decks yet (and separating them needs a build with ONNX Runtime, which these packages do not include), the packages are not signed with a paid certificate, and macOS and Windows have only been tested in CI so far. Please report problems in [Crate's issues](https://github.com/thecrateapp/crate/issues).
 
 ## Downloads
 
