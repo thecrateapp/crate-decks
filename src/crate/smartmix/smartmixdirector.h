@@ -186,6 +186,12 @@ class SmartMixDirector : public QObject {
     /// one it falls back. A plan that comes later than kPrepareLeadMs before
     /// its start is prepared at once. Returns whether the plan was taken.
     bool setPlan(const TransitionPlan& plan);
+    /// Replaces the plan with Decks' local refinement of it (STEM-D10,
+    /// LocalRefiner) under the D15 timing rule: only while Armed, before the
+    /// incoming deck is prepared, never in Preparing or Running. The plan
+    /// must be of the same edge and pass PlanValidator on the decks'
+    /// tracks. Returns whether it was taken; if not, the plan stays.
+    bool refine(const TransitionPlan& plan);
     /// Lets a transition armed with Options::holdStart start at its cue.
     /// Returns false, and does nothing, if no transition is held.
     bool release();
@@ -240,6 +246,8 @@ class SmartMixDirector : public QObject {
 
     std::unique_ptr<Deck> connectDeck(const QString& group);
     void setState(State state);
+    /// Places the start and the cue's deadline of m_plan.
+    void schedule();
     double positionMs(const Deck& deck) const;
     double durationMs(const Deck& deck) const;
     double outgoingRate() const;
