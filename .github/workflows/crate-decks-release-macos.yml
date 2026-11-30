@@ -241,12 +241,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS 14, older than the build's: the DMG must open on the
-          # systems it claims (LSMinimumSystemVersion 11.0). It is also
-          # another pool of arm64 runners; macos-15 arm64 runners were not
-          # acquired three times in a row on 2026-11-30.
+          # macos-14 is no longer offered ("macos-14-arm64-us-default is
+          # not supported", 2026-11-30). macos-15 arm64 runners can be short:
+          # if this job is not acquired, rerun it.
           - arch: arm64
-            os: macos-14
+            os: macos-15
           - arch: x86_64
             os: macos-15-intel
     runs-on: ${{ matrix.os }}
@@ -491,7 +490,8 @@ jobs:
       - build
       - open-and-start
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    # The Linux workflow builds and tests both of its packages first
+    timeout-minutes: 120
     permissions:
       contents: write # to upload the DMGs to the draft release
     env:
@@ -506,24 +506,22 @@ jobs:
           path: release
           merge-multiple: true
 
-      - name: "Checksums"
-        working-directory: release
-        run: |
-          sha256sum -- *.dmg > SHA256SUMS-macos.txt
-          cat SHA256SUMS-macos.txt
-
       - name: "Wait for the draft release"
-        # Created by crate-decks-release-linux.yml; up to three hours
+        # Only the Linux workflow creates it (Diego, 2026-11-30), so the
+        # three platforms never race to create two
         run: |
-          for _ in $(seq 1 180); do
+          for attempt in $(seq 1 100); do
             if gh release view "$TAG" >/dev/null 2>&1; then
-              echo "Release ${TAG} found"
+              echo "Release $TAG exists"
               exit 0
             fi
+            echo "Waiting for the Linux workflow to create $TAG ($attempt)"
             sleep 60
           done
-          echo "FAIL: no release ${TAG} after three hours; the Linux workflow creates it"
+          echo "FAIL: no release $TAG after 100 minutes"
           exit 1
 
       - name: "Upload to the release"
-        run: gh release upload "$TAG" release/* --clobber
+        run: |
+          (cd release && sha256sum -- *.dmg >SHA256SUMS-macos.txt && cat SHA256SUMS-macos.txt)
+          gh release upload "$TAG" release/*.dmg release/SHA256SUMS-macos.txt --clobber
