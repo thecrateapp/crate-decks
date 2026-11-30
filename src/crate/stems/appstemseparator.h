@@ -23,6 +23,9 @@ class ModelStore;
 /// user is asked, with its size (Options::confirmDownload), and it is
 /// downloaded only on a yes. A no lasts for the run: tracks without server
 /// stems then stay without stems. Never downloads silently.
+///
+/// ONNX Runtime is in the installer, loaded at run time. Where it does not
+/// load, nothing is offered: the model could never run.
 class AppStemSeparator : public QObject, public LocalStemSeparator {
     Q_OBJECT
   public:
@@ -34,6 +37,9 @@ class AppStemSeparator : public QObject, public LocalStemSeparator {
                 confirmDownload;
         /// Whether to separate on the GPU when there is one (preference).
         std::function<bool()> useGpu;
+        /// Whether ONNX Runtime loads here. Defaults to
+        /// OnnxRuntimeLibrary::load(); tests replace it.
+        std::function<bool()> runtimeLoads;
         /// Creates the model from its file, on the separator's thread.
         /// Defaults to createHtdemucsModel() on the runtime; tests replace it.
         std::function<std::unique_ptr<StemModel>(
@@ -58,6 +64,7 @@ class AppStemSeparator : public QObject, public LocalStemSeparator {
     };
 
     QString modelPath() const;
+    bool runtimeLoads() const;
     void onModelDownloaded(const QString& name, const QString& path, const QString& error);
     void run(Request request);
     InferenceProvider provider() const;

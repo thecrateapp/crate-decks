@@ -33,6 +33,31 @@ enum class InferenceProvider {
 /// "CPU", "CUDA", "DirectML", "CoreML" or "WebGPU".
 QString inferenceProviderName(InferenceProvider provider);
 
+/// ONNX Runtime's shared library, which Decks loads at run time instead of
+/// linking it: the packages bundle it, and a machine where it cannot load
+/// (macOS older than the library's minimum, a broken install) still starts
+/// Decks, only without local separation.
+class OnnxRuntimeLibrary {
+  public:
+    /// The files tried, in order: where the packages install it, relative
+    /// to `applicationDirectory` (the executable's), then the library that
+    /// the build found (development builds and mixxx-test).
+    static QStringList candidates(const QString& applicationDirectory);
+
+    /// Loads the first candidate that loads and offers the API version of
+    /// the headers Decks was built with, once per process; later calls
+    /// return the first result. Thread-safe. Blocks while it loads (tens of
+    /// milliseconds). On failure `pError` gets why, for every candidate.
+    static bool load(QString* pError = nullptr);
+
+    /// The loaded library, or an empty string.
+    static QString path();
+
+    /// Whether `fileName` is an ONNX Runtime library with the API version of
+    /// the headers. It is unloaded again unless the process already had it.
+    static bool probe(const QString& fileName, QString* pError);
+};
+
 /// Whether a provider can run here, and why not.
 struct InferenceProviderStatus {
     InferenceProvider provider = InferenceProvider::Cpu;
@@ -128,11 +153,13 @@ class InferenceRuntime {
     InferenceRuntime(const InferenceRuntime&) = delete;
     InferenceRuntime& operator=(const InferenceRuntime&) = delete;
 
-    /// The version of the loaded ONNX Runtime library, e.g. "1.31.1".
+    /// The version of the loaded ONNX Runtime library, e.g. "1.31.1", or an
+    /// empty string if it does not load (OnnxRuntimeLibrary).
     static QString onnxRuntimeVersion();
 
     /// The providers that can run here, in the order of InferenceProvider:
-    /// the CPU first. Detected on first use and remembered.
+    /// the CPU first. Detected on first use and remembered. None when ONNX
+    /// Runtime does not load.
     QList<Provider> availableProviders() const;
     InferenceProviderStatus providerStatus(Provider provider) const;
     /// How createSession() runs graphs on `provider`.
@@ -144,7 +171,7 @@ class InferenceRuntime {
     /// `requiredVramBytes` (0 skips the check), or when it fails to start.
     ///
     /// Returns nullptr, with the reason in `pError`, only if the graph does
-    /// not load on the CPU either.
+    /// not load on the CPU either, or ONNX Runtime does not load.
     std::unique_ptr<InferenceSession> createSession(const QString& modelPath,
             Provider preferred,
             qint64 requiredVramBytes,
@@ -156,6 +183,8 @@ class InferenceRuntime {
 
     const Options m_options;
     const std::shared_ptr<InferenceSystem> m_pSystem;
+    /// Why ONNX Runtime does not load; empty if it does.
+    QString m_loadError;
     const std::unique_ptr<Impl> m_pImpl;
     mutable QMutex m_mutex;
     mutable QList<InferenceProviderStatus> m_statuses;

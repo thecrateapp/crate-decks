@@ -31,8 +31,16 @@ QString AppStemSeparator::modelPath() const {
     return m_options.pModels ? m_options.pModels->installedPath(kHtdemucsModel) : QString();
 }
 
+bool AppStemSeparator::runtimeLoads() const {
+    if (m_options.runtimeLoads) {
+        return m_options.runtimeLoads();
+    }
+    // Logs why once, when it does not load
+    return OnnxRuntimeLibrary::load();
+}
+
 bool AppStemSeparator::isAvailable() const {
-    if (!m_options.pModels) {
+    if (!m_options.pModels || !runtimeLoads()) {
         return false;
     }
     if (!modelPath().isEmpty()) {
@@ -51,6 +59,10 @@ void AppStemSeparator::separate(const TrackPointer& pTrack,
         std::shared_ptr<StemSink> pSink,
         std::function<void(bool done, const QString& error)> finished) {
     Request request{pTrack, std::move(pSink), std::move(finished)};
+    if (!runtimeLoads()) {
+        request.finished(false, QStringLiteral("ONNX Runtime does not load on this computer"));
+        return;
+    }
     if (!modelPath().isEmpty()) {
         run(std::move(request));
         return;

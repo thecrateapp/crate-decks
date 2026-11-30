@@ -103,9 +103,12 @@ class AppStemSeparatorTest : public MixxxDbTest, SoundSourceProviderRegistration
         });
     }
 
-    std::unique_ptr<AppStemSeparator> makeSeparator() {
+    std::unique_ptr<AppStemSeparator> makeSeparator(bool runtimeLoads = true) {
         AppStemSeparator::Options options;
         options.pModels = m_pModels.get();
+        options.runtimeLoads = [runtimeLoads] {
+            return runtimeLoads;
+        };
         options.confirmDownload = [this](qint64 bytes, std::function<void(bool)> answer) {
             m_askedBytes.append(bytes);
             m_pendingAnswer = std::move(answer);
@@ -207,4 +210,23 @@ TEST_F(AppStemSeparatorTest, DownloadsTheModelOnAYesAndSeparatesWithIt) {
     EXPECT_TRUE(result->first);
     EXPECT_EQ(1, m_askedBytes.size());
     EXPECT_EQ(1, m_network.sent.size());
+}
+
+// Where ONNX Runtime does not load (a Mac older than the bundled library's
+// minimum), the 174 MB model would never run: it is not offered.
+TEST_F(AppStemSeparatorTest, OffersNothingWhenOnnxRuntimeDoesNotLoad) {
+    const auto pSeparator = makeSeparator(false);
+
+    EXPECT_FALSE(pSeparator->isAvailable());
+    std::optional<std::pair<bool, QString>> result;
+    pSeparator->separate(Track::newTemporary(m_track),
+            std::make_shared<CountingSink>(),
+            [&result](bool done, const QString& error) {
+                result = std::make_pair(done, error);
+            });
+
+    ASSERT_TRUE(result.has_value());
+    EXPECT_FALSE(result->first);
+    EXPECT_TRUE(m_askedBytes.isEmpty());
+    EXPECT_TRUE(m_network.sent.isEmpty());
 }
