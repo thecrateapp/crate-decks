@@ -106,6 +106,7 @@ jobs:
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DBUILD_TESTING=OFF
+          -DBUILD_BENCH=OFF
           -DWARNINGS_FATAL=OFF
           -DDEBUG_ASSERTIONS_FATAL=OFF
           -DBATTERY=ON
