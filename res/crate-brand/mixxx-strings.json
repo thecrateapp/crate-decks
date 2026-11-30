@@ -1167,6 +1167,11 @@
       "why": "names the other application, a Mixxx installed on the same computer, that Decks keeps apart from"
     },
     {
+      "file": "src/crate/decks.rc",
+      "text": "#define VER_LEGALCOPYRIGHT_STR      \"\\xA9 2001-\" DECKS_COPYRIGHT_YEAR \" Mixxx Development Team and Crate. GPL-2.0-or-later.\\0\"",
+      "why": "licence attribution: the copyright of the code Decks is a fork of, in the version information of crate-decks.exe (Windows)"
+    },
+    {
       "file": "src/crate/ui/cratefirstrun.h",
       "text": "namespace mixxx {",
       "why": "namespace of the inherited code (identifier)"

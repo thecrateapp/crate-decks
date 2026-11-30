@@ -184,7 +184,10 @@ TEST_F(CrateBrandingTest, DefaultSettingsPathIsNotMixxxs) {
     // TEST_GAP: on macOS and Windows the default comes from
     // QStandardPaths::AppLocalDataLocation in the folder that
     // crate::dataLocation() keeps (DataFoldersKeepTheirNameWhenThe
-    // ApplicationIsRenamed); this build only runs the Linux branch.
+    // ApplicationIsRenamed); this build only runs the Linux branch. On
+    // Windows, .github/workflows/crate-decks-release-windows.yml starts the
+    // installed Decks without --settingsPath and checks that it writes to
+    // %LOCALAPPDATA%\Crate\Crate Decks and leaves Mixxx's folder as it was.
     GTEST_SKIP() << "The default settings path is only fixed at compile time on Linux";
 #endif
 }

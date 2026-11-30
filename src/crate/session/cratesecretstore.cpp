@@ -119,7 +119,7 @@ void SessionOnlySecretStore::write(const QString& key, const QString& secret, co
 }
 
 void SessionOnlySecretStore::remove(const QString& key, const Done& done) {
-    done(m_secrets.remove(key) > 0 ? Status::Ok : Status::NotFound);
+    done(m_secrets.remove(key) ? Status::Ok : Status::NotFound);
 }
 
 struct KeychainSecretStore::State {

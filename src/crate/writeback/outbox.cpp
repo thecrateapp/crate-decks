@@ -456,7 +456,8 @@ bool Outbox::setAside(const QString& serverId) {
 
 void Outbox::retryLater(const QString& serverId) {
     ServerState& state = m_servers[serverId];
-    const auto index = static_cast<size_t>(std::min<int>(state.failures, kBackoff.size() - 1));
+    const auto index = static_cast<size_t>(
+            std::min(state.failures, static_cast<int>(kBackoff.size()) - 1));
     ++state.failures;
     state.waiting = true;
     const quint64 generation = ++state.generation;

@@ -72,6 +72,14 @@ QT_QPA_PLATFORM=offscreen build/crate-decks --smoke-test --settingsPath "$(mktem
 
 La AppImage del CI necesita el entorno de Mixxx de `tools/appimage_release_buildenv.sh`, con su Qt estática. Con las librerías del sistema, `cpack -G AppImage` sirve para revisar el empaquetado (`.desktop`, icono y ejecutable), pero esa AppImage no arranca: no lleva los plugins de plataforma de Qt.
 
+## Windows
+
+- **Instalador:** un MSI x64 sin firmar, `crate-decks-<versión>-amd64.msi`, que construye `.github/workflows/crate-decks-release-windows.yml` (F9.PR3) con WiX y CPack. Corre en los PRs que tocan código C++, el build o el empaquetado de Windows (`src/**`, `CMakeLists.txt`, `cmake/**`, `packaging/wix/**`), en cada push a `main` (para detectar pronto lo que rompe MSVC) y a mano (*Run workflow*), y el MSI queda como artefacto del workflow. Con un tag `decks-vX.Y.Z`, además, espera a que el workflow de Linux cree la release en borrador, el único que la crea, y le adjunta el MSI y `SHA256SUMS-windows.txt` (publicarla es cosa de Diego, G6).
+- **Qué instala:** `C:\Program Files\Crate\Decks\crate-decks.exe`, para todos los usuarios, con la entrada "Decks" en el menú Inicio y en el escritorio, y "Decks" de "Crate" en *Aplicaciones instaladas*. No se asocia a ningún tipo de fichero. Su código de actualización es propio (`77AD9D1D-F398-48E0-ADC2-9E337DE76B1C`) y no cambia nunca: un MSI nuevo actualiza el Decks instalado y nunca toca un Mixxx instalado.
+- **Ajustes:** en `%LOCALAPPDATA%\Crate\Crate Decks\` (`crate-decks.cfg`, `crate-decks.sqlite`, `crate-decks.log`). Nunca lee ni migra `%LOCALAPPDATA%\Mixxx\`. Desinstalar Decks no borra los ajustes.
+- **SmartScreen:** el MSI no está firmado, así que Windows avisa al abrirlo ("Windows protegió su PC"). Para instalarlo: *Más información* → *Ejecutar de todas formas*. Si el navegador lo marca como descargado de Internet, también se puede quitar la marca en *Propiedades* → *Desbloquear*. Con una firma de código el aviso desaparece (o se reduce mientras la firma gana reputación); hoy no hay ninguna.
+- **Qué comprueba el CI:** además del build, en un runner limpio con Mixxx 2.5.6 instalado y unos ajustes de Mixxx: la identidad del MSI (nombre, fabricante, código de actualización, sin asociaciones), la instalación (carpeta, accesos directos, *Aplicaciones instaladas*, información de versión del ejecutable y que nada instalado se llame como Mixxx), `--version`, `--smoke-test` sobre una carpeta desechable, un primer arranque con la carpeta de ajustes por defecto y la desinstalación. Mixxx y sus ajustes tienen que quedar intactos. Una captura del primer arranque queda en el artefacto `windows-install-logs`.
+
 ## Tests
 
 En la máquina de desarrollo (CachyOS, Qt 6.12), `build/mixxx-test` falla en tests que en el CI pasan:
