@@ -341,6 +341,9 @@ SystemSection::SystemSection(system::SystemCheck* pCheck,
           m_pDiscreteGpu(addToggle(tr("Draw with the discrete GPU"),
                   tr("from the next start; keeps the discrete GPU awake, which costs "
                      "battery"))),
+          m_pCheckForUpdates(addToggle(tr("Check for updates"),
+                  tr("once a day, on GitHub; only tells you when a new version is "
+                     "out"))),
           m_pRun(new QPushButton(tr("Run the system check"), this)),
           m_pView(new SystemCheckView(pCheck, pPreferences, pPowerHelper, this)) {
     const DialogMetrics& metrics = DialogMetrics::installed();
@@ -371,6 +374,18 @@ SystemSection::SystemSection(system::SystemCheck* pCheck,
                 [this](bool enabled) {
                     const QSignalBlocker blocker(m_pDiscreteGpu);
                     m_pDiscreteGpu->setChecked(enabled);
+                });
+        m_pCheckForUpdates->setChecked(pPreferences->checkForUpdates());
+        connect(m_pCheckForUpdates,
+                &QCheckBox::toggled,
+                pPreferences,
+                &CratePreferences::setCheckForUpdates);
+        connect(pPreferences,
+                &CratePreferences::checkForUpdatesChanged,
+                m_pCheckForUpdates,
+                [this](bool enabled) {
+                    const QSignalBlocker blocker(m_pCheckForUpdates);
+                    m_pCheckForUpdates->setChecked(enabled);
                 });
     }
     if (pCheck) {

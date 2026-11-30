@@ -1093,6 +1093,28 @@ TEST_F(CrateAddServerFlowTest, SmartMixKeylockSwitchSetsThePreference) {
     EXPECT_TRUE(pKeylock->isChecked());
 }
 
+// F9.PR4: the daily check for a new release of Decks, on by default
+TEST_F(CrateAddServerFlowTest, UpdateCheckSwitchSetsThePreference) {
+    crate::DlgPrefCrate page(nullptr, m_pServers.get());
+    crate::CratePreferences* pPreferences = m_pServers->preferences();
+    QCheckBox* pUpdates = page.systemSection()->checkForUpdates();
+    EXPECT_FALSE(pUpdates->parentWidget()->isHidden());
+    EXPECT_TRUE(pPreferences->checkForUpdates());
+    EXPECT_TRUE(pUpdates->isChecked());
+
+    QSignalSpy changed(pPreferences, &crate::CratePreferences::checkForUpdatesChanged);
+    pUpdates->click();
+    ASSERT_EQ(1, changed.size());
+    EXPECT_FALSE(pPreferences->checkForUpdates());
+    EXPECT_FALSE(crate::CratePreferences(config()).checkForUpdates());
+    crate::DlgPrefCrate again(nullptr, m_pServers.get());
+    EXPECT_FALSE(again.systemSection()->checkForUpdates()->isChecked());
+
+    page.slotResetToDefaults();
+    EXPECT_TRUE(pPreferences->checkForUpdates());
+    EXPECT_TRUE(pUpdates->isChecked());
+}
+
 // How long a Crate track plays before Decks reports it to the server's
 // history (plan F7.C-PR1): 30 s unless the settings file says otherwise.
 TEST_F(CrateAddServerFlowTest, HistoryThresholdDefaultsToThirtySeconds) {

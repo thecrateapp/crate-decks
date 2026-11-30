@@ -26,6 +26,7 @@ constexpr const char* kSmartMixKeylock = "SmartMixKeylock";
 // In seconds, as Auto DJ's own transition time ([Auto DJ],Transition)
 constexpr const char* kSmartMixAssistTransition = "SmartMixAssistTransition";
 constexpr const char* kHistoryMinimumSeconds = "HistoryMinimumSeconds";
+constexpr const char* kCheckForUpdates = "UpdateCheck";
 
 ConfigKey keyOf(const char* item) {
     return ConfigKey(kGroup, QLatin1String(item));
@@ -94,6 +95,16 @@ bool CratePreferences::setFlag(const char* key, bool value, bool defaultValue) {
         m_flags.insert(QLatin1String(key), value);
     }
     return true;
+}
+
+bool CratePreferences::checkForUpdates() const {
+    return flag(kCheckForUpdates, true);
+}
+
+void CratePreferences::setCheckForUpdates(bool enabled) {
+    if (setFlag(kCheckForUpdates, enabled, true)) {
+        emit checkForUpdatesChanged(enabled);
+    }
 }
 
 bool CratePreferences::discreteGpu() const {
