@@ -39,6 +39,8 @@ En macOS, sin `--settingsPath`, la carpeta de ajustes es siempre la del contened
 - **Tags:** los de Decks son `decks-vX.Y.Z`, y los crea Diego (AGENTS.md §2). El build solo mira esos (`git describe --match 'decks-v*'`); los tags de Mixxx que trae la historia no cuentan.
 - **Versión del build:** desde un tag, la del tag (`0.1.0`, o `0.1.0-5-g<commit>` cinco commits después). Sin ningún tag, la versión de producto (`crate::kApplicationVersion`) más el commit: `0.1.0-dev+g<commit>`. Con cambios sin commit se añade `-modified`.
 - **Dónde se ve:** en el nombre de la AppImage y de los paquetes, en `--version` y en *About*. La versión de Mixxx de la base solo sale en *About* ("based on Mixxx 2.7.0-alpha"), y `crate-decks.cfg` guarda la de la base como versión de los ajustes.
+- **Aviso de versión nueva** (F9.PR4): al arrancar, como mucho una vez al día, Decks pregunta a `api.github.com` por la última release de este repositorio y, si su tag es más nuevo que el build, muestra un aviso con el enlace. No descarga ni instala nada. Se apaga en *Preferences · Crate · This computer*.
+- **Notas de release:** `docs/releases/decks-vX.Y.Z.md`, que los workflows de release usan como cuerpo de la release en borrador.
 
 ## CI
 

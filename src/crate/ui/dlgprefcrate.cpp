@@ -367,6 +367,7 @@ void DlgPrefCrate::slotResetToDefaults() {
     pPreferences->setFineTunedStemModel(false);
     pPreferences->setSeparateWhilePlaying(false);
     pPreferences->setDiscreteGpu(false);
+    pPreferences->setCheckForUpdates(true);
     showPreferences();
 }
 
