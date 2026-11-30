@@ -1989,6 +1989,15 @@ Esquema previsto (se detallará en un plan propio cuando GU2 lo apruebe):
 
 - MSI sin firma o con la firma que haya disponible. Si no hay firma, documentar SmartScreen.
 
+**Implemented (F9.PR3, 2026-11-30).** An unsigned x64 MSI (WiX 6 through CPack), documented in `CRATE.md` ("Windows", SmartScreen included), with these differences and additions:
+
+- **Executable and version resource.** The plan did not list them: on Windows the executable was `mixxx.exe` and its version resource (`src/mixxx.rc`) said Mixxx, which Explorer, Task Manager and Installed apps show. It is now `crate-decks.exe` with `src/crate/decks.rc` (Decks by Crate, Decks' icon, the build's version written at build time).
+- **Mixxx's upgrade custom action removed.** The inherited WiX setup ran a custom action that marks every installation with Mixxx's upgrade code for removal; the Decks MSI has its own upgrade code (`77AD9D1D-F398-48E0-ADC2-9E337DE76B1C`) and no custom action. Mixxx's files in `packaging/wix/` stay unused.
+- **Version.** The MSI's ProductVersion is Decks' version in numbers (`X.Y.Z`, `X.Y.Z.N` after a tag), never 2.7; `cmake/modules/CrateDecksVersion.cmake` computes it with the package version, tested by the ctest `CrateDecksVersion`.
+- **Install.** Per machine, `C:\Program Files\Crate\Decks`, "Decks" directly in the Start menu and on the desktop, no file associations. Settings: `%LOCALAPPDATA%\Crate\Crate Decks` (unchanged code from F1.PR2).
+- **Workflow.** `.github/workflows/crate-decks-release-windows.yml` runs on pull requests that touch the Windows packaging, by hand and on `decks-v*` tags, not on every PR (a Windows build takes about 25 minutes). On a fresh runner it installs Mixxx 2.5.6 with settings of its own, installs Decks, checks the MSI tables, the installation, `--version` and a first start with the default settings folder, and uninstalls Decks; Mixxx and its settings must stay untouched. On a tag, a last job attaches the MSI to the tag's release, created as a draft if missing.
+- **Not on Windows yet.** `mixxx-test` is not built there (`BUILD_TESTING=OFF`): the suite has never run on Windows. The smoke start uses `--version` and a timed first start, until `--smoke-test` (F9.PR1) exists. Warnings are fatal, after fixing the two that MSVC found in Crate's code.
+
 ### F9.PR4 · Actualizaciones y documentación
 
 - **Comprobación de versión:** al arrancar se consulta `https://api.github.com/repos/thecrateapp/crate-decks/releases/latest`, con un máximo de una vez al día y desactivable. Solo avisa; no instala nada.
