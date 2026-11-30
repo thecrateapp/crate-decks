@@ -81,6 +81,20 @@ void HistoryReporter::finish() {
     end(true);
 }
 
+void HistoryReporter::noteTransition(const TrackPointer& pTrack, const QString& transitionSource) {
+    if (!pTrack) {
+        return;
+    }
+    if (m_current && m_current->pTrack &&
+            m_current->pTrack->getLocation() == pTrack->getLocation() &&
+            m_current->transitionSource.isEmpty()) {
+        m_current->transitionSource = transitionSource;
+        return;
+    }
+    m_transitionLocation = pTrack->getLocation();
+    m_transitionSource = transitionSource;
+}
+
 void HistoryReporter::begin(
         const TrackPointer& pTrack, const std::optional<cache::TrackKey>& crateTrack) {
     Current current;
@@ -88,6 +102,11 @@ void HistoryReporter::begin(
     current.crateTrack = crateTrack;
     current.startedAt = now();
     current.onAirSince = current.startedAt;
+    if (!m_transitionLocation.isEmpty() && pTrack->getLocation() == m_transitionLocation) {
+        current.transitionSource = m_transitionSource;
+        m_transitionLocation.clear();
+        m_transitionSource.clear();
+    }
     m_current = std::move(current);
     if (m_current->crateTrack) {
         sendNowPlaying();
@@ -156,6 +175,9 @@ void HistoryReporter::end(bool clearState) {
     if (duration > 0) {
         event.insert(QStringLiteral("track_duration_seconds"), duration);
         event.insert(QStringLiteral("completion_ratio"), std::min(1.0, playedSeconds / duration));
+    }
+    if (!ended.transitionSource.isEmpty()) {
+        event.insert(QStringLiteral("transition_source"), ended.transitionSource);
     }
     m_options.pOutbox->enqueue(ended.crateTrack->serverId, outboxkind::kPlayEvent, event);
 }
