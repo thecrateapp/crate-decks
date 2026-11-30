@@ -107,7 +107,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DBUILD_TESTING=OFF
           -DBUILD_BENCH=OFF
-          -DWARNINGS_FATAL=OFF
+          -DWARNINGS_FATAL=ON
           -DDEBUG_ASSERTIONS_FATAL=OFF
           -DBATTERY=ON
           -DBROADCAST=ON
@@ -247,23 +247,21 @@ jobs:
           if ($props.UpgradeCode -ne $env:DECKS_UPGRADE_CODE) { Write-Output "FAIL: UpgradeCode is not Decks'"; $fail = $true }
           if ($props.UpgradeCode -eq $env:MIXXX_UPGRADE_CODE) { Write-Output "FAIL: UpgradeCode is Mixxx's"; $fail = $true }
           if ($props.ProductVersion -notmatch '^0\.[0-9]+\.[0-9]+(\.[0-9]+)?$') { Write-Output "FAIL: ProductVersion is not Decks' (0.y.z)"; $fail = $true }
-          $tables = (Query "SELECT Name FROM _Tables") | ForEach-Object { $_[0] }
+          # The rows of `columns` in `table`, or $null when the MSI has no such
+          # table. MSI SQL needs backticks around names such as Key.
+          function Rows($table, $columns) {
+            try { return ,(Query ('SELECT ' + $columns + ' FROM `' + $table + '`')) } catch { Write-Host "No $table table"; return $null }
+          }
           foreach ($table in "Extension", "ProgId", "Verb", "MIME") {
-            if ($tables -contains $table) {
-              $rows = Query "SELECT * FROM $table"
-              if ($rows.Count -gt 0) { Write-Output "FAIL: the MSI has $($rows.Count) rows in $table (file associations)"; $fail = $true }
-            }
+            $rows = Rows $table '*'
+            if ($null -ne $rows -and $rows.Count -gt 0) { Write-Output "FAIL: the MSI has $($rows.Count) rows in $table (file associations)"; $fail = $true }
           }
-          if ($tables -contains "Registry") {
-            $rows = Query "SELECT Key FROM Registry"
-            foreach ($row in $rows) {
-              if ($row[0] -match '(?i)^Software\\Classes|^\.') { Write-Output "FAIL: the MSI registers a class: $($row[0])"; $fail = $true }
-            }
+          $rows = Rows 'Registry' '`Key`'
+          foreach ($row in @($rows)) {
+            if ($null -ne $row -and $row[0] -match '(?i)^Software\\Classes|^\.') { Write-Output "FAIL: the MSI registers a class: $($row[0])"; $fail = $true }
           }
-          if ($tables -contains "Shortcut") {
-            $shortcuts = Query "SELECT Name FROM Shortcut"
-            Write-Output "Shortcuts: $(($shortcuts | ForEach-Object { $_[0] }) -join ', ')"
-          }
+          $shortcuts = Rows 'Shortcut' '`Name`'
+          Write-Output "Shortcuts: $((@($shortcuts) | Where-Object { $null -ne $_ } | ForEach-Object { $_[0] }) -join ', ')"
           if ($fail) { exit 1 }
           "DECKS_PRODUCT_CODE=$($props.ProductCode)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "MSI OK"
