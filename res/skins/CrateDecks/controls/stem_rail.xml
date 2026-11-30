@@ -1,7 +1,9 @@
 <!--
 Description:
   A stem with two decks (GU1 proposal "Stems"): MonoLabel name, volume rail
-  and mute, which fills in the deck colour when on.
+  with the stem's level above it in the deck colour (CrateMeterStem, painted
+  by crate/ui/skin/mixerstyle.cpp, on top and ignoring the mouse), and mute,
+  which fills in the deck colour when on.
 Variables: ChanNum, Stem (1 to 4), Name, Pair
 -->
 <Template>
@@ -19,17 +21,33 @@ Variables: ChanNum, Stem (1 to 4), Name, Pair
           <BindProperty>highlight</BindProperty>
         </Connection>
       </Label>
-      <SliderComposed>
-        <ObjectName>CrateStemRail</ObjectName>
-        <TooltipId>StemVolumeKnob</TooltipId>
+      <WidgetGroup>
+        <ObjectName>CrateStemRailStack</ObjectName>
+        <Layout>stacked</Layout>
         <SizePolicy>me,f</SizePolicy>
-        <Slider scalemode="STRETCH">skins:CrateDecks/generated/controls/stem-rail.svg</Slider>
-        <Handle scalemode="STRETCH_ASPECT">skins:CrateDecks/generated/controls/stem-handle.svg</Handle>
-        <Horizontal>true</Horizontal>
-        <Connection>
-          <ConfigKey><Variable name="StemGroup"/>,volume</ConfigKey>
-        </Connection>
-      </SliderComposed>
+        <Children>
+          <SliderComposed>
+            <ObjectName>CrateMeterStem<Variable name="Pair"/></ObjectName>
+            <SizePolicy>me,f</SizePolicy>
+            <Horizontal>true</Horizontal>
+            <Connection>
+              <ConfigKey><Variable name="StemGroup"/>,vu_meter</ConfigKey>
+              <ConnectValueFromWidget>false</ConnectValueFromWidget>
+            </Connection>
+          </SliderComposed>
+          <SliderComposed>
+            <ObjectName>CrateStemRail</ObjectName>
+            <TooltipId>StemVolumeKnob</TooltipId>
+            <SizePolicy>me,f</SizePolicy>
+            <Slider scalemode="STRETCH">skins:CrateDecks/generated/controls/stem-rail.svg</Slider>
+            <Handle scalemode="STRETCH_ASPECT">skins:CrateDecks/generated/controls/stem-handle.svg</Handle>
+            <Horizontal>true</Horizontal>
+            <Connection>
+              <ConfigKey><Variable name="StemGroup"/>,volume</ConfigKey>
+            </Connection>
+          </SliderComposed>
+        </Children>
+      </WidgetGroup>
       <PushButton>
         <TooltipId>StemMuteButton</TooltipId>
         <ObjectName>CrateStemMute<Variable name="Pair"/></ObjectName>

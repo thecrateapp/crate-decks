@@ -50,6 +50,16 @@
   <SetVariable name="CrateStemBass">{{stemBass}}</SetVariable>
   <SetVariable name="CrateStemOther">{{stemOther}}</SetVariable>
   <SetVariable name="CrateStemVocals">{{stemVocals}}</SetVariable>
+  <!-- The level of each stem (crate/ui/skin/mixerstyle.cpp): a bar above a
+       stem's rail, a lit column in a stem's chip, in the deck's colour -->
+  <SetVariable name="CrateStemLevelHeight">{{stemLevelHeight}}</SetVariable>
+  <SetVariable name="CrateStemLevelOffset">{{stemLevelOffset}}</SetVariable>
+  <SetVariable name="CrateStemLevelOpacity">{{stemLevelOpacity}}</SetVariable>
+  <SetVariable name="CrateStemRailInset">{{stemRailInset}}</SetVariable>
+  <SetVariable name="CrateStemChipLevelWidth">{{stemChipLevelWidth}}</SetVariable>
+  <SetVariable name="CrateStemChipLevelHeight">{{stemChipLevelHeight}}</SetVariable>
+  <SetVariable name="CrateStemChipLevelTrack">{{stemChipLevelTrack}}</SetVariable>
+  <SetVariable name="CrateStemChipLevelLeft">{{strokeHairline + stemChipPaddingLeft}}</SetVariable>
   <SetVariable name="CrateWaveMidAccent">{{waveMidAccent}}</SetVariable>
   <SetVariable name="CrateWaveHighAccent">{{waveHighAccent}}</SetVariable>
   <SetVariable name="CrateWaveLowNeutral">{{waveLowNeutral}}</SetVariable>

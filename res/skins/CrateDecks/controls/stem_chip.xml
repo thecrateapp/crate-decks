@@ -1,7 +1,9 @@
 <!--
 Description:
-  A stem with four decks (GU1 proposal "Stems"): a chip with the stem's name
-  that mutes it; muted, it fades and the name is struck through.
+  A stem with four decks (GU1 proposal "Stems"): a chip with the stem's
+  level, a column in the deck colour before the name (CrateMeterChip, painted
+  by crate/ui/skin/mixerstyle.cpp, on top and ignoring the mouse), that
+  mutes the stem; muted, it fades and the name is struck through.
 Variables: ChanNum, Stem (1 to 4), Name, Pair
 -->
 <Template>
@@ -11,6 +13,15 @@ Variables: ChanNum, Stem (1 to 4), Name, Pair
     <Layout>stacked</Layout>
     <SizePolicy>max,max</SizePolicy>
     <Children>
+      <SliderComposed>
+        <ObjectName>CrateMeterChip<Variable name="Pair"/></ObjectName>
+        <SizePolicy>min,min</SizePolicy>
+        <Horizontal>false</Horizontal>
+        <Connection>
+          <ConfigKey><Variable name="StemGroup"/>,vu_meter</ConfigKey>
+          <ConnectValueFromWidget>false</ConnectValueFromWidget>
+        </Connection>
+      </SliderComposed>
       <Label>
         <ObjectName>MonoStemChipText<Variable name="Pair"/></ObjectName>
         <Text><Variable name="Name"/></Text>

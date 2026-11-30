@@ -19,6 +19,8 @@ namespace {
 const QString kFaderPrefix = QStringLiteral("CrateFader");
 const QString kMeterPrefix = QStringLiteral("CrateMeterVu");
 const QString kLanePrefix = QStringLiteral("CrateMeterLane");
+const QString kStemRailPrefix = QStringLiteral("CrateMeterStem");
+const QString kStemChipPrefix = QStringLiteral("CrateMeterChip");
 /// The group around a fader whose highlight says that it syncs
 const QString kSyncGroup = QStringLiteral("CrateFaderSync");
 /// How often a falling peak hold repaints, about the meters' own rate
@@ -236,6 +238,42 @@ class MeterPainter : public QObject {
     qint64 m_lastPaint = 0;
 };
 
+/// Paints a WSliderComposed connected to a stem's level as that level, over
+/// the stem's rail or in its chip. It ignores the mouse, which goes to the
+/// rail or the chip under it.
+class StemLevelPainter : public QObject {
+  public:
+    StemLevelPainter(WSliderComposed* pSlider, const StemLevelStyle& style, bool chip)
+            : QObject(pSlider),
+              m_pSlider(pSlider),
+              m_style(style),
+              m_chip(chip) {
+        pSlider->setAttribute(Qt::WA_TransparentForMouseEvents);
+        pSlider->installEventFilter(this);
+    }
+
+  protected:
+    bool eventFilter(QObject* pWatched, QEvent* pEvent) override {
+        if (pWatched != m_pSlider || pEvent->type() != QEvent::Paint) {
+            return QObject::eventFilter(pWatched, pEvent);
+        }
+        const double level = std::clamp(m_pSlider->getControlParameterDisplay(), 0.0, 1.0);
+        const QColor colour = m_pSlider->palette().color(QPalette::WindowText);
+        QPainter painter(m_pSlider);
+        if (m_chip) {
+            paintStemChipLevel(&painter, m_pSlider->size(), level, colour, m_style);
+        } else {
+            paintStemRailLevel(&painter, m_pSlider->size(), level, colour, m_style);
+        }
+        return true;
+    }
+
+  private:
+    QPointer<WSliderComposed> m_pSlider;
+    const StemLevelStyle m_style;
+    const bool m_chip;
+};
+
 } // namespace
 
 FaderStyle FaderStyle::fromVariables(const SkinVariables& variables) {
@@ -389,12 +427,64 @@ void paintLevelLane(QPainter* pPainter,
     pPainter->fillRect(QRect(0, 0, lit, size.height()), colour);
 }
 
+StemLevelStyle StemLevelStyle::fromVariables(const SkinVariables& variables) {
+    StemLevelStyle style;
+    style.barHeight = number(variables, QStringLiteral("CrateStemLevelHeight"));
+    style.barOffset = number(variables, QStringLiteral("CrateStemLevelOffset"));
+    style.opacity = number(variables, QStringLiteral("CrateStemLevelOpacity"));
+    style.inset = number(variables, QStringLiteral("CrateStemRailInset"));
+    style.columnWidth = number(variables, QStringLiteral("CrateStemChipLevelWidth"));
+    style.columnHeight = number(variables, QStringLiteral("CrateStemChipLevelHeight"));
+    style.columnLeft = number(variables, QStringLiteral("CrateStemChipLevelLeft"));
+    style.columnTrack = colour(variables, QStringLiteral("CrateStemChipLevelTrack"));
+    return style;
+}
+
+void paintStemRailLevel(QPainter* pPainter,
+        QSize size,
+        double level,
+        const QColor& colour,
+        const StemLevelStyle& style) {
+    if (level <= 0) {
+        return;
+    }
+    // The rail's 1 px line is in the middle of the widget's height, on the
+    // pixel row under the middle (generated/controls/stem-rail.svg). The
+    // mockups' bar starts barOffset above that line, half a pixel off the
+    // grid: on whole pixels, the rows it covers most
+    const double middle = std::floor(size.height() / 2.0) + 0.5;
+    const int top = static_cast<int>(std::lround(middle - style.barOffset));
+    const int inset = static_cast<int>(std::lround(style.inset));
+    const int length = std::max(0, size.width() - 2 * inset);
+    const int lit = static_cast<int>(std::lround(length * std::clamp(level, 0.0, 1.0)));
+    pPainter->save();
+    pPainter->setOpacity(style.opacity);
+    pPainter->fillRect(QRect(inset, top, lit, static_cast<int>(std::lround(style.barHeight))),
+            colour);
+    pPainter->restore();
+}
+
+void paintStemChipLevel(QPainter* pPainter,
+        QSize size,
+        double level,
+        const QColor& colour,
+        const StemLevelStyle& style) {
+    const int width = static_cast<int>(std::lround(style.columnWidth));
+    const int height = static_cast<int>(std::lround(style.columnHeight));
+    const int left = static_cast<int>(std::lround(style.columnLeft));
+    const int top = (size.height() - height) / 2;
+    pPainter->fillRect(QRect(left, top, width, height), style.columnTrack);
+    const int lit = static_cast<int>(std::lround(height * std::clamp(level, 0.0, 1.0)));
+    pPainter->fillRect(QRect(left, top + height - lit, width, lit), colour);
+}
+
 void styleMixer(QWidget* pSkinRoot, const SkinVariables& variables) {
     if (!pSkinRoot) {
         return;
     }
     const FaderStyle faderStyle = FaderStyle::fromVariables(variables);
     const LevelMeterStyle meterStyle = LevelMeterStyle::fromVariables(variables);
+    const StemLevelStyle stemStyle = StemLevelStyle::fromVariables(variables);
     const QList<WSliderComposed*> sliders = pSkinRoot->findChildren<WSliderComposed*>();
     for (WSliderComposed* pSlider : sliders) {
         const QString name = pSlider->objectName();
@@ -404,6 +494,10 @@ void styleMixer(QWidget* pSkinRoot, const SkinVariables& variables) {
             new MeterPainter(pSlider, meterStyle, false);
         } else if (name.startsWith(kLanePrefix) && meterStyle.isValid()) {
             new MeterPainter(pSlider, meterStyle, true);
+        } else if (name.startsWith(kStemRailPrefix) && stemStyle.isValid()) {
+            new StemLevelPainter(pSlider, stemStyle, false);
+        } else if (name.startsWith(kStemChipPrefix) && stemStyle.isValid()) {
+            new StemLevelPainter(pSlider, stemStyle, true);
         }
     }
 }
