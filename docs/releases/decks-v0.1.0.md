@@ -18,14 +18,20 @@ TODO(G6): two or three sentences on what this release does and does not do yet (
 | --- | --- | --- |
 | Linux, any distribution (x86_64) | `crate-decks-0.1.0-x86_64.AppImage` | Make it executable and run it |
 | Ubuntu 24.04 and Debian-based (amd64) | `crate-decks-0.1.0-x86_64.deb` | `sudo apt install ./crate-decks-0.1.0-x86_64.deb` |
-| macOS | TODO(G6): the DMG of F9.PR2 | Ad-hoc signed: see below |
+| macOS 11 or later, Apple silicon | `crate-decks-0.1.0-arm64.dmg` | Drag Decks to Applications; ad-hoc signed: see below |
+| macOS 11 or later, Intel | `crate-decks-0.1.0-x86_64.dmg` | Drag Decks to Applications; ad-hoc signed: see below |
 | Windows | TODO(G6): the MSI of F9.PR3 | Unsigned: see below |
 
-The checksums are in `SHA256SUMS-linux.txt` (TODO(G6): and the macOS and Windows ones).
+The checksums are in `SHA256SUMS-linux.txt` and `SHA256SUMS-macos.txt` (TODO(G6): and the Windows ones).
 
 ### First start on macOS
 
-TODO(G6): the Gatekeeper steps documented by F9.PR2.
+Decks is signed ad hoc, not with an Apple Developer ID, and Apple has not notarised it.
+The first time you open it, macOS stops it ("Apple could not verify “Decks” is free of malware").
+Close the message with **Done**, open **System Settings → Privacy & Security**, click **Open Anyway** next to Decks and confirm; then open Decks again and click **Open**.
+If macOS says instead that Decks "is damaged", run `xattr -dr com.apple.quarantine /Applications/Decks.app` in Terminal and open it again.
+When Decks first connects to a Crate server on your network, allow it to find devices on local networks.
+Its settings, library and log are in `~/Library/Containers/app.cratemusic.decks/`.
 
 ### First start on Windows
 
@@ -36,6 +42,7 @@ TODO(G6): the SmartScreen steps documented by F9.PR3.
 Decks is a fork of Mixxx and installs next to it without sharing anything:
 its own program (`crate-decks`), data (`/usr/share/crate-decks`), settings folder (`~/.cratedecks`), library database and desktop entry.
 The `.deb` installs alongside Ubuntu's and Debian's `mixxx` package.
+On macOS, `Decks.app` has its own bundle id (`app.cratemusic.decks`) and keeps its settings in its own container: it never reads or moves Mixxx's.
 
 ## Requirements
 

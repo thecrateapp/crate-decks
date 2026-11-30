@@ -7,6 +7,7 @@
 #include "crate/writeback/outbox.h"
 #include "track/keyfactory.h"
 #include "track/track.h"
+#include "util/fpclassify.h"
 #include "util/logger.h"
 
 namespace crate::writeback {
@@ -29,7 +30,7 @@ constexpr qint64 kMaxGridMs = 86400000;
 constexpr double kConstantGridToleranceMs = 2.0;
 
 bool validBpm(double bpm) {
-    return std::isfinite(bpm) && bpm >= kMinBpm && bpm <= kMaxBpm;
+    return util_isfinite(bpm) && bpm >= kMinBpm && bpm <= kMaxBpm;
 }
 
 bool validGrid(const QVector<qint64>& grid) {

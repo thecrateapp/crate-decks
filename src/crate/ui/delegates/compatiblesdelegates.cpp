@@ -6,6 +6,7 @@
 
 #include "crate/ui/delegates/delegateroles.h"
 #include "moc_compatiblesdelegates.cpp"
+#include "util/fpclassify.h"
 
 namespace crate::delegates {
 
@@ -23,7 +24,7 @@ QRect ScoreDelegate::laneRect(const QStyleOptionViewItem& option) const {
 }
 
 int ScoreDelegate::litWidth(const QRect& lane, double score) {
-    const double value = std::isfinite(score) ? std::clamp(score, 0.0, 1.0) : 0.0;
+    const double value = util_isfinite(score) ? std::clamp(score, 0.0, 1.0) : 0.0;
     return static_cast<int>(std::lround(lane.width() * value));
 }
 

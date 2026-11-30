@@ -17,6 +17,7 @@
 #include "track/track.h"
 #include "util/db/dbconnectionpooled.h"
 #include "util/db/dbconnectionpooler.h"
+#include "util/fpclassify.h"
 #include "util/logger.h"
 
 namespace crate {
@@ -265,7 +266,7 @@ double AutoDJSmartMixAdapter::leadSecondsFor(const TransitionPlan& plan,
         double fadeBeginSecond) {
     const std::optional<TransitionPlan> playable =
             plan.playable(outgoingDurationMs, incomingDurationMs);
-    if (!playable || !std::isfinite(fadeBeginSecond)) {
+    if (!playable || !util_isfinite(fadeBeginSecond)) {
         return kMinLeadSeconds;
     }
     const double startSecond =

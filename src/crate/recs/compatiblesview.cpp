@@ -37,6 +37,7 @@
 #include "track/track.h"
 #include "util/db/dbconnectionpooled.h"
 #include "util/db/dbconnectionpooler.h"
+#include "util/fpclassify.h"
 #include "util/logger.h"
 #include "widget/wtracktableview.h"
 
@@ -380,7 +381,7 @@ class ShareMeter : public QWidget {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
     void setValue(double value) {
-        const double clamped = std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0;
+        const double clamped = util_isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0;
         if (clamped != m_value) {
             m_value = clamped;
             update();

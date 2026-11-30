@@ -73,6 +73,20 @@ QString dataLocation(QStandardPaths::StandardLocation type) {
             QCoreApplication::applicationName());
 }
 
+QString macosSettingsPath(const QString& userName) {
+    if (userName.isEmpty() || userName.contains(QLatin1Char('/')) ||
+            userName == QLatin1String(".") || userName == QLatin1String("..")) {
+        return QString();
+    }
+    // QDir::homePath() is the container's home when sandboxed: build the
+    // path from the user name.
+    return QStringLiteral("/Users/") + userName + QStringLiteral("/Library/Containers/") +
+            QString::fromUtf8(kBundleIdentifier) +
+            QStringLiteral("/Data/Library/Application Support/") +
+            QString::fromUtf8(kOrganizationName) + QLatin1Char('/') +
+            QString::fromUtf8(kDataFolderName);
+}
+
 QUrl sourceCodeUrl(const QString& gitDescribe) {
     const QString repository = QString::fromUtf8(kSourceRepositoryUrl);
     QString ref = gitDescribe.trimmed();

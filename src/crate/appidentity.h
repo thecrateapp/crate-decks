@@ -38,6 +38,10 @@ inline constexpr char kOrganizationDomain[] = "cratemusic.app";
 /// X11 and XWayland it is also both parts of every window's WM_CLASS
 /// (applyWindowClass()), which StartupWMClass in the desktop entry names.
 inline constexpr char kDesktopFileName[] = "app.cratemusic.decks";
+/// macOS bundle identifier (MACOS_BUNDLE_IDENTIFIER in CMakeLists.txt,
+/// CFBundleIdentifier), which names the App Sandbox container of the
+/// settings folder (macosSettingsPath()).
+inline constexpr char kBundleIdentifier[] = "app.cratemusic.decks";
 /// The Linux settings folder in the home folder (MIXXX_SETTINGS_PATH).
 inline constexpr char kSettingsFolderName[] = ".cratedecks";
 /// Files of the settings folder (plan BR2), named after the executable like
@@ -92,6 +96,18 @@ QString inDataFolder(const QString& path, const QString& organization, const QSt
 /// The writable location of QStandardPaths `type` for the application, in
 /// kDataFolderName (inDataFolder()).
 QString dataLocation(QStandardPaths::StandardLocation type);
+
+/// The settings folder on macOS for the user `userName`, used when there is
+/// no --settingsPath (Sandbox::migrateOldSettings()): the application folder
+/// of the App Sandbox container of kBundleIdentifier,
+/// "/Users/<user>/Library/Containers/app.cratemusic.decks/Data/Library/
+/// Application Support/Crate/Crate Decks". It is the folder that
+/// QStandardPaths::AppLocalDataLocation gives a sandboxed build, fixed so
+/// that unsandboxed (unsigned) builds use the same one. It is never another
+/// application's container, and nothing is migrated into it
+/// (kReadsMixxxSettings). Empty for an empty user name or one that is not a
+/// single path component.
+QString macosSettingsPath(const QString& userName);
 
 /// The X11 WM_CLASS property of every window: kDesktopFileName as the
 /// instance and as the class, each ending in a null byte (ICCCM 4.1.2.5).

@@ -635,13 +635,6 @@
       "treatment": "rule"
     },
     {
-      "source": "Due to macOS sandboxing, Mixxx needs your permission to access your music library and settings from Mixxx versions before 2.3.0. After clicking OK, you will see a file selection dialog. \n\nTo allow Mixxx to use your old library and settings, click the Open button in the file selection dialog. Mixxx will then move your old settings into the sandbox. This only needs to be done once.\n\nIf you do not want to grant Mixxx access, click Cancel on the file picker. Mixxx will create a new music library and use default settings.",
-      "files": [
-        "src/util/sandbox.cpp"
-      ],
-      "treatment": "rule"
-    },
-    {
       "source": "Mixxx Needs Access to: %1",
       "files": [
         "src/util/sandbox.cpp"
@@ -650,13 +643,6 @@
     },
     {
       "source": "Mixxx needs access to the settings folder",
-      "files": [
-        "src/util/sandbox.cpp"
-      ],
-      "treatment": "rule"
-    },
-    {
-      "source": "Upgrading old Mixxx settings",
       "files": [
         "src/util/sandbox.cpp"
       ],

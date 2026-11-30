@@ -32,6 +32,8 @@ El ejecutable es `crate-decks`. En Linux guarda los ajustes en `~/.cratedecks/` 
 
 La aplicación se llamaba Crate Decks hasta el 2026-11-15 (decisión de Diego). Los nombres técnicos no cambian: el ejecutable `crate-decks`, el app id y el `.desktop` `app.cratemusic.decks`, la carpeta `~/.cratedecks/`, la organización `Crate` y el dominio `cratemusic.app`, el repositorio y el paquete `crate-decks`. Las carpetas que Qt nombra con la aplicación conservan también el nombre antiguo (`crate::kDataFolderName`): la caché de audio en `~/.cache/Crate/Crate Decks/` y, en Windows y macOS, la carpeta de ajustes en `<datos>/Crate/Crate Decks/`. Así nadie pierde datos con el cambio de nombre.
 
+En macOS, sin `--settingsPath`, la carpeta de ajustes es siempre la del contenedor del sandbox del bundle id `app.cratemusic.decks`: `~/Library/Containers/app.cratemusic.decks/Data/Library/Application Support/Crate/Crate Decks/`, con sandbox o sin él (`crate::macosSettingsPath()`). Nunca la de Mixxx (`org.mixxx.mixxx`), y no se migra nada.
+
 ## Versión
 
 - **Tags:** los de Decks son `decks-vX.Y.Z`, y los crea Diego (AGENTS.md §2). El build solo mira esos (`git describe --match 'decks-v*'`); los tags de Mixxx que trae la historia no cuentan.
@@ -51,6 +53,7 @@ Cada push y cada PR ejecutan `.github/workflows/develop.yml`, que llama a:
 - **`crate-decks-release-linux.yml`:** con un tag `decks-vX.Y.Z` llama a `crate-decks-build.yml`, comprueba que la AppImage y el `.deb` llevan la versión del tag, escribe `SHA256SUMS-linux.txt` y los adjunta a una release en borrador con las notas de `docs/releases/<tag>.md`. Diego la publica (G6). En un PR que cambia el workflow llega solo al artefacto `decks-linux-release`.
 - **`pre-commit.yml`:** en los PRs, los hooks de `.pre-commit-config.yaml` sobre los ficheros cambiados; clang-format, solo sobre las líneas cambiadas. codespell no revisa los documentos en español y markdownlint no revisa `docs/plans/`, porque los reescribiría.
 - **`checks.yml`:** clazy, clang-tidy y cobertura.
+- **`crate-decks-release-macos.yml`** (no lo llama `develop.yml`): en los PRs que tocan el empaquetado de macOS, a mano y en los tags `decks-v*`. Construye un DMG firmado ad hoc por arquitectura (arm64 en `macos-15`, x86_64 en `macos-15-intel`), con el entorno de Mixxx de `tools/macos_release_buildenv.sh` en caché. En otro runner limpio abre el DMG, revisa `Info.plist`, la firma, la arquitectura, las librerías y la versión, y arranca `Decks.app` sin `--settingsPath` con los ajustes de un Mixxx en su sitio, que no puede tocar, y después con `--smoke-test`. Los DMG son artefactos del workflow (14 días); solo en un tag se suben, con `SHA256SUMS-macos.txt`, a la release en borrador del tag cuando el workflow de Linux, el único que la crea, la ha creado. El aviso de Gatekeeper para las notas de la release está en [docs/releases/macos-gatekeeper.md](docs/releases/macos-gatekeeper.md).
 
 Lo mismo en local:
 

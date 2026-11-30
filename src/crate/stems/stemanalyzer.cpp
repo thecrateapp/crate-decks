@@ -9,6 +9,8 @@
 #include <cmath>
 #include <limits>
 
+#include "util/fpclassify.h"
+
 namespace crate {
 
 namespace {
@@ -26,10 +28,11 @@ bool fail(QString* pError, const QString& message) {
     return false;
 }
 
-/// RMS in dBFS of a mean square; -inf for silence.
+/// RMS in dBFS of a mean square; the lowest double for silence, below
+/// every level (-inf is undefined behaviour under -ffast-math).
 double levelDb(double meanSquare) {
     return meanSquare > 0.0 ? 10.0 * std::log10(meanSquare)
-                            : -std::numeric_limits<double>::infinity();
+                            : std::numeric_limits<double>::lowest();
 }
 
 bool matches(const QString& pattern, const QString& value) {
@@ -198,7 +201,7 @@ QString decksStemProducer() {
 }
 
 quint8 encodeStemLevel(double rmsDb) {
-    if (std::isnan(rmsDb)) {
+    if (util_isnan(rmsDb)) {
         return 0;
     }
     const double clipped = std::clamp(rmsDb, kLevelFloorDb, 0.0);

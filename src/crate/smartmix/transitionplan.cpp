@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "crate/client/cratejson.h"
+#include "util/fpclassify.h"
 
 namespace crate {
 
@@ -130,7 +131,7 @@ Result<TransitionPlanLimits> limitsFromJson(const QJsonObject& object) {
                  limits.maxCutDb,
                  limits.outgoingPeakLimitedGainDb,
                  limits.incomingPeakLimitedGainDb}) {
-        if (!std::isfinite(gain)) {
+        if (!util_isfinite(gain)) {
             return Error::decode(path + QStringLiteral(" has a gain that is not finite"));
         }
     }
@@ -299,10 +300,10 @@ Result<TransitionPlan> TransitionPlan::fromJson(const QJsonObject& object) {
     problem.check(plan.confidence >= 0.0 && plan.confidence <= 1.0,
             QStringLiteral("confidence"),
             "is out of range");
-    problem.check(std::isfinite(plan.outgoingGainDb),
+    problem.check(util_isfinite(plan.outgoingGainDb),
             QStringLiteral("outgoingGainDb"),
             "is not finite");
-    problem.check(std::isfinite(plan.incomingGainDb),
+    problem.check(util_isfinite(plan.incomingGainDb),
             QStringLiteral("incomingGainDb"),
             "is not finite");
     if (problem.problem()) {

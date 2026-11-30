@@ -1,0 +1,527 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow
+
+# macOS package of Decks (F9.PR2): an ad-hoc signed DMG per architecture,
+# built by CPack (DragNDrop), then opened and started on a clean runner with
+# the settings of an installed Mixxx in place.
+#
+# - On pull requests that touch the macOS packaging, and by hand: the DMGs
+#   are workflow artifacts only.
+# - On a decks-vX.Y.Z tag: the same, and the DMGs are attached to the draft
+#   GitHub release of the tag once the Linux workflow has created it
+#   (publishing it is Diego's, gate G6). Only that job can write, and only
+#   for a tag.
+#
+# The build follows the macOS entries of Mixxx's build.yml, with Mixxx's
+# prebuilt vcpkg environment (tools/macos_release_buildenv.sh). Both
+# architectures build natively: arm64 on macos-15, x86_64 on macos-15-intel.
+# The signature is ad-hoc (no Apple secrets), so Gatekeeper warns on first
+# start (docs/releases/macos-gatekeeper.md).
+
+name: Decks macOS package
+
+on:
+  push:
+    tags:
+      - "decks-v*"
+  pull_request:
+    paths:
+      - ".github/workflows/crate-decks-release-macos.yml"
+      - "packaging/CPackConfig.cmake"
+      - "packaging/macos/**"
+      - "cmake/modules/BundleInstall.cmake.in"
+      - "res/images/icons/*/apps/app.cratemusic.decks.png"
+      - "src/crate/appidentity.*"
+      - "src/crate/smoketest.*"
+      - "src/util/sandbox.*"
+      - "tools/macos_buildenv.sh"
+      - "tools/macos_release_buildenv.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read #  to fetch code (actions/checkout)
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the DMG (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+            # QML as in Mixxx's arm64 build
+            cmake_args: -DQML=ON
+          - arch: x86_64
+            os: macos-15-intel
+            # Mixxx's x64 build has no QML
+            cmake_args: -DQML=OFF
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    permissions:
+      contents: read #  to fetch code (actions/checkout)
+      actions: write # to delete outdated ccache caches (gh cache delete)
+    env:
+      BUILDENV_BASEPATH: /Users/runner/buildenv
+      CCACHE_DIR: /Users/runner/Library/Caches/ccache
+      CACHE_BRANCH: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - name: "Check out repository"
+        uses: actions/checkout@v7
+        with:
+          # This is necessary for making `git describe` work.
+          fetch-depth: 0
+
+      - name: "Ensure that all tags are fetched"
+        run: git fetch origin --force --tags
+
+      - name: "Set up cmake"
+        uses: jwlawson/actions-setup-cmake@v2.2
+        with:
+          # As Mixxx's macOS builds: the minimum of CMakeLists.txt
+          cmake-version: "3.22.x"
+
+      - name: "Install ccache and ninja"
+        run: brew install ccache ninja
+
+      - name: "Get build environment name"
+        run: tools/macos_release_buildenv.sh name
+
+      - name: "Set up build environment"
+        run: tools/macos_release_buildenv.sh setup
+
+      - name: "Restore the build environment"
+        # Mixxx's prebuilt dependencies: a 1.3 GB zip that CMake downloads
+        # and checks against its SHA-256. The name changes with its content.
+        id: buildenv_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BUILDENV_BASEPATH }}/${{ env.BUILDENV_NAME }}.zip
+          key: macos-buildenv-${{ env.BUILDENV_NAME }}
+
+      - name: "Restore ccache cache"
+        # Keyed by run: every build saves what it compiled, even a failed
+        # or cancelled one, and the next run starts from the newest.
+        id: ccache_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ env.CACHE_BRANCH }}-${{ env.BUILDENV_NAME }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ env.CACHE_BRANCH }}-${{ env.BUILDENV_NAME }}
+            ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ github.base_ref }}-${{ env.BUILDENV_NAME }}
+            ${{ matrix.os }}-decks-${{ matrix.arch }}-main-${{ env.BUILDENV_NAME }}
+
+      - name: "Set up ccache"
+        run: |
+          ccache --zero-stats
+          ccache --max-size=1500M
+
+      - name: "Configure"
+        run: >-
+          cmake -S . -B build -G Ninja
+          ${{ matrix.cmake_args }}
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DVCPKG_TARGET_TRIPLET="${{ env.VCPKG_TARGET_TRIPLET }}"
+          -DWARNINGS_FATAL=ON
+          -DDEBUG_ASSERTIONS_FATAL=OFF
+          -DBUILD_TESTING=OFF
+          -DBUILD_BENCH=OFF
+          -DMACOS_BUNDLE=ON
+          -DQT6=ON
+          -DCOREAUDIO=ON
+          -DHSS1394=ON
+          -DBULK=ON
+          -DMODPLUG=ON
+          -DWAVPACK=ON
+          -DBATTERY=ON
+          -DBROADCAST=ON
+          -DHID=ON
+          -DKEYFINDER=ON
+          -DLILV=ON
+          -DOPUS=ON
+          -DQTKEYCHAIN=ON
+          -DVINYLCONTROL=ON
+          -DCRATE=ON
+          -L
+
+      - name: "Save the build environment"
+        # Right after CMake has downloaded and checked it, so that a failed
+        # build does not lose it
+        if: steps.buildenv_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.BUILDENV_BASEPATH }}/${{ env.BUILDENV_NAME }}.zip
+          key: ${{ steps.buildenv_cache.outputs.cache-primary-key }}
+
+      - name: "Set up clang problem matcher"
+        uses: ammaraskar/gcc-problem-matcher@0.3.0
+
+      - name: "Build"
+        id: build
+        run: cmake --build build
+
+      - name: "Print compiler cache stats"
+        if: always()
+        run: |
+          ccache --show-stats
+          ccache --cleanup
+
+      - name: "Save ccache cache"
+        # Saved for pull requests too: this workflow does not run on pushes
+        # to branches, and a macOS build without its cache takes an hour.
+        # Only after a build ran, so that a failed configure saves no empty
+        # cache.
+        id: ccache_save
+        if: always() && steps.build.outcome != 'skipped' && steps.ccache_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache_cache.outputs.cache-primary-key }}
+
+      - name: "Delete outdated ccache caches"
+        # Every source change creates a new cache entry for this branch. Drop
+        # the older ones so they don't evict the caches of other branches.
+        if: steps.ccache_save.outcome == 'success'
+        run: |
+          gh cache list --ref "$CACHE_REF" --key "$KEY_PREFIX" --limit 100 --json id,key \
+            --jq ".[] | select(.key != \"$KEY\") | .id" |
+          while read -r id; do
+            gh cache delete "$id"
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CACHE_REF: ${{ github.ref }}
+          KEY: ${{ steps.ccache_cache.outputs.cache-primary-key }}
+          KEY_PREFIX: ${{ matrix.os }}-decks-${{ matrix.arch }}-${{ env.CACHE_BRANCH }}-
+
+      - name: "Package"
+        # Retries work around 'Resource busy' errors of hdiutil on the
+        # runners (https://github.com/actions/runner-images/issues/7522),
+        # as in Mixxx's build.yml.
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 30
+          max_attempts: 12
+          retry_wait_seconds: 1
+          command: cd build && cpack -G DragNDrop -V
+
+      - name: "Name the DMG"
+        run: |
+          DMG=$(basename "$(ls build/*.dmg | head -1)")
+          echo "DMG: ${DMG}"
+          if [[ "${DMG}" != crate-decks-*-${{ matrix.arch }}.dmg ]]; then
+            echo "FAIL: the DMG is not named after Decks and ${{ matrix.arch }}"
+            exit 1
+          fi
+
+      - name: "Upload the DMG"
+        # A build for testing, kept as a workflow artifact only.
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/*.dmg
+          if-no-files-found: error
+          # With archive=false the DMG is uploaded as-is and the artifact
+          # name becomes the file name.
+          archive: "false"
+          retention-days: 14
+
+  open-and-start:
+    # A fresh runner: nothing of the build is on it, so a library that the
+    # bundle still loads from the build environment fails here. Mixxx's
+    # settings folders are put in place first, to prove that Decks never
+    # touches them (plan F9.PR2).
+    name: Open and start (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-14 is no longer offered ("macos-14-arm64-us-default is
+          # not supported", 2026-11-30). macos-15 arm64 runners can be short:
+          # if this job is not acquired, rerun it.
+          - arch: arm64
+            os: macos-15
+          - arch: x86_64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      APP: ${{ github.workspace }}/installed/Decks.app
+      # crate::macosSettingsPath(): the container of Decks' bundle id
+      DECKS_SETTINGS: /Users/runner/Library/Containers/app.cratemusic.decks/Data/Library/Application Support/Crate/Crate Decks
+      # What Mixxx's Sandbox::migrateOldSettings() used and moved
+      MIXXX_CONTAINER: /Users/runner/Library/Containers/org.mixxx.mixxx
+      MIXXX_OLD_SETTINGS: /Users/runner/Library/Application Support/Mixxx
+    steps:
+      - name: "Check out repository"
+        # For tools/crate-brand/check_install.py and the version check
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: "Ensure that all tags are fetched"
+        run: git fetch origin --force --tags
+
+      - name: "Download the DMG"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: crate-decks-*-${{ matrix.arch }}.dmg
+          path: dmg
+          merge-multiple: true
+
+      - name: "Open the DMG"
+        run: |
+          DMG=$(basename "$(ls dmg/*.dmg | head -1)")
+          echo "DMG=${DMG}" >> "$GITHUB_ENV"
+          hdiutil attach -nobrowse -readonly "dmg/${DMG}" | tee attach.log
+          VOLUME=$(grep -o '/Volumes/.*' attach.log | head -1)
+          echo "Volume: ${VOLUME}"
+          ls -la "${VOLUME}"
+          if [ "${VOLUME}" != "/Volumes/Decks" ]; then
+            echo "FAIL: the DMG does not mount as Decks"
+            exit 1
+          fi
+          if [ ! -d "${VOLUME}/Decks.app" ] || [ ! -L "${VOLUME}/Applications" ]; then
+            echo "FAIL: the DMG must hold Decks.app and a link to /Applications"
+            exit 1
+          fi
+          # What a user does: drag the app out of the DMG
+          mkdir -p installed
+          ditto "${VOLUME}/Decks.app" "${APP}"
+          hdiutil detach "${VOLUME}"
+
+      - name: "Check the bundle"
+        run: |
+          PLIST="${APP}/Contents/Info.plist"
+          plist() { /usr/libexec/PlistBuddy -c "Print :$1" "${PLIST}"; }
+          FAIL=0
+          expect() {
+            if [ "$2" != "$3" ]; then
+              echo "FAIL: $1 is '$2', expected '$3'"
+              FAIL=1
+            else
+              echo "OK: $1 = $2"
+            fi
+          }
+          expect CFBundleIdentifier "$(plist CFBundleIdentifier)" app.cratemusic.decks
+          expect CFBundleName "$(plist CFBundleName)" Decks
+          expect CFBundleDisplayName "$(plist CFBundleDisplayName)" Decks
+          expect CFBundleExecutable "$(plist CFBundleExecutable)" Decks
+          for key in NSMicrophoneUsageDescription NSLocalNetworkUsageDescription \
+              NSHumanReadableCopyright CFBundleShortVersionString CFBundleIconFile \
+              LSMinimumSystemVersion; do
+            VALUE=$(plist "${key}" 2>/dev/null || true)
+            echo "${key}: ${VALUE}"
+            if [ -z "${VALUE}" ]; then
+              echo "FAIL: no ${key}"
+              FAIL=1
+            fi
+          done
+          if plutil -p "${PLIST}" | grep -v NSHumanReadableCopyright | grep -iq mixxx; then
+            echo "FAIL: Info.plist names Mixxx outside the copyright"
+            FAIL=1
+          fi
+          test -f "${APP}/Contents/Resources/$(plist CFBundleIconFile)" || {
+            echo "FAIL: no bundle icon"
+            FAIL=1
+          }
+          # The architecture of the job
+          ARCHS=$(lipo -archs "${APP}/Contents/MacOS/Decks")
+          expect architectures "${ARCHS}" "${{ matrix.arch }}"
+          # Ad-hoc signature, valid for the whole bundle
+          codesign --verify --deep --strict --verbose=2 "${APP}" || FAIL=1
+          codesign -dv "${APP}" 2>&1 | tee codesign.log
+          grep -q "Signature=adhoc" codesign.log || {
+            echo "FAIL: not ad-hoc signed"
+            FAIL=1
+          }
+          codesign -d --entitlements - "${APP}" || true
+          # Plan BR2: nothing installed is named after Mixxx
+          python3 tools/crate-brand/check_install.py "${APP}" || FAIL=1
+          # Every library the executable loads is in the bundle or the system
+          otool -L "${APP}/Contents/MacOS/Decks" | tail -n +2 | tee otool.log
+          if grep -vE '^\s+(@executable_path|@rpath|@loader_path|/usr/lib/|/System/Library/)' otool.log; then
+            echo "FAIL: libraries from outside the bundle"
+            FAIL=1
+          fi
+          exit "${FAIL}"
+
+      - name: "Check the version"
+        # --version prints the application name and version and exits before
+        # touching any settings. The DMG is named after the same version
+        # (packaging/CPackConfig.cmake), and Info.plist carries its X.Y.Z.
+        run: |
+          "${APP}/Contents/MacOS/Decks" --version > version.log 2>&1 || true
+          cat version.log
+          VERSION=$(sed -n 's/^Decks //p' version.log | head -1)
+          SHORT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${APP}/Contents/Info.plist")
+          echo "--version: ${VERSION}"
+          echo "DMG: ${DMG}"
+          echo "CFBundleShortVersionString: ${SHORT}"
+          if [ -z "${VERSION}" ] || [ "${DMG}" != "crate-decks-${VERSION}-${{ matrix.arch }}.dmg" ]; then
+            echo "FAIL: the DMG is not named after the version Decks prints"
+            exit 1
+          fi
+          if [[ "${VERSION}" != "${SHORT}"* ]]; then
+            echo "FAIL: Info.plist has another version"
+            exit 1
+          fi
+          echo "VERSION OK"
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: "Put Mixxx's settings in place"
+        # A Mac with Mixxx installed: its settings from before 2.3.0, which
+        # Mixxx's migration moved, and its sandbox container
+        run: |
+          mkdir -p "${MIXXX_OLD_SETTINGS}" "${MIXXX_CONTAINER}/Data/Library/Application Support/Mixxx"
+          printf '[Config]\nVersion 2.2.4\n' > "${MIXXX_OLD_SETTINGS}/mixxx.cfg"
+          printf '[Config]\nVersion 2.5.0\n' > "${MIXXX_CONTAINER}/Data/Library/Application Support/Mixxx/mixxx.cfg"
+          find "${MIXXX_OLD_SETTINGS}" "${MIXXX_CONTAINER}" -type f -exec shasum {} + | sort > mixxx-before.txt
+          cat mixxx-before.txt
+
+      - name: "Start Decks"
+        # Started without --settingsPath, as from the Finder, so that it
+        # picks its settings folder itself. It runs offscreen for a while:
+        # long enough to create its settings and open its library. A first
+        # start may wait in a dialog; it is then stopped.
+        run: |
+          "${APP}/Contents/MacOS/Decks" > smoke.log 2>&1 &
+          PID=$!
+          for _ in $(seq 1 90); do
+            if [ -f "${DECKS_SETTINGS}/crate-decks.log" ] || ! kill -0 "${PID}" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          # Let it get past the first start
+          sleep 20
+          RUNNING=0
+          if kill -0 "${PID}" 2>/dev/null; then
+            RUNNING=1
+            kill "${PID}" || true
+            sleep 5
+            kill -9 "${PID}" 2>/dev/null || true
+          fi
+          RC=0
+          wait "${PID}" || RC=$?
+          echo "--- output"
+          tail -n 60 smoke.log
+          echo "--- settings folder"
+          ls -la "${DECKS_SETTINGS}" || true
+          echo "--- containers"
+          ls /Users/runner/Library/Containers | grep -iE 'decks|mixxx' || true
+          FAIL=0
+          if [ "${RUNNING}" = 0 ] && [ "${RC}" != 0 ]; then
+            echo "FAIL: Decks exited by itself with ${RC}"
+            FAIL=1
+          fi
+          if [ ! -f "${DECKS_SETTINGS}/crate-decks.log" ]; then
+            echo "FAIL: no log in Decks' settings folder ${DECKS_SETTINGS}"
+            FAIL=1
+          else
+            echo "--- crate-decks.log"
+            tail -n 60 "${DECKS_SETTINGS}/crate-decks.log"
+          fi
+          find "${MIXXX_OLD_SETTINGS}" "${MIXXX_CONTAINER}" -type f -exec shasum {} + | sort > mixxx-after.txt
+          if ! diff mixxx-before.txt mixxx-after.txt; then
+            echo "FAIL: Decks touched Mixxx's settings"
+            FAIL=1
+          fi
+          [ "${FAIL}" = 0 ] && echo "SMOKE OK"
+          exit "${FAIL}"
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: "Smoke test with --smoke-test"
+        # A whole start and a clean shutdown (src/crate/smoketest.h): Decks
+        # exits with 0 only if the folder holds the settings, the database
+        # and the log. The App Sandbox lets Decks write only in its
+        # container, so the throwaway folder is there. macOS has no timeout
+        # command: a watchdog stops a start that hangs.
+        run: |
+          SMOKE_SETTINGS="/Users/runner/Library/Containers/app.cratemusic.decks/Data/smoke-test"
+          "${APP}/Contents/MacOS/Decks" --smoke-test --settingsPath "${SMOKE_SETTINGS}" > smoke-test.log 2>&1 &
+          PID=$!
+          ( sleep 300; kill -9 "${PID}" 2>/dev/null ) &
+          WATCHDOG=$!
+          RC=0
+          wait "${PID}" || RC=$?
+          kill "${WATCHDOG}" 2>/dev/null || true
+          tail -n 30 smoke-test.log
+          ls -la "${SMOKE_SETTINGS}" || true
+          if [ "${RC}" != 0 ]; then
+            echo "FAIL: --smoke-test exited with ${RC}"
+            exit 1
+          fi
+          for file in crate-decks.cfg crate-decks.sqlite crate-decks.log; do
+            test -s "${SMOKE_SETTINGS}/${file}" || { echo "FAIL: ${file} missing"; exit 1; }
+          done
+          echo "SMOKE TEST OK"
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: "Upload the logs"
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-smoke-logs-${{ matrix.arch }}
+          path: |
+            smoke.log
+            smoke-test.log
+            version.log
+            ${{ env.DECKS_SETTINGS }}/crate-decks.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    # Only for a decks-vX.Y.Z tag, which only Diego creates. Only the Linux
+    # workflow creates the tag's draft release (Diego, 2026-11-30): this job
+    # waits for it, then attaches the tested DMGs and their checksums.
+    # Diego publishes it (gate G6).
+    name: Attach the DMGs to the release
+    if: startsWith(github.ref, 'refs/tags/decks-v')
+    needs:
+      - build
+      - open-and-start
+    runs-on: ubuntu-24.04
+    # The Linux workflow builds and tests both of its packages first
+    timeout-minutes: 120
+    permissions:
+      contents: write # to upload the DMGs to the draft release
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: "Download the DMGs"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: crate-decks-*.dmg
+          path: release
+          merge-multiple: true
+
+      - name: "Wait for the draft release"
+        # Only the Linux workflow creates it (Diego, 2026-11-30), so the
+        # three platforms never race to create two
+        run: |
+          for attempt in $(seq 1 100); do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              echo "Release $TAG exists"
+              exit 0
+            fi
+            echo "Waiting for the Linux workflow to create $TAG ($attempt)"
+            sleep 60
+          done
+          echo "FAIL: no release $TAG after 100 minutes"
+          exit 1
+
+      - name: "Upload to the release"
+        run: |
+          (cd release && sha256sum -- *.dmg >SHA256SUMS-macos.txt && cat SHA256SUMS-macos.txt)
+          gh release upload "$TAG" release/*.dmg release/SHA256SUMS-macos.txt --clobber
