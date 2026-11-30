@@ -53,6 +53,7 @@
 #include "crate/smartmix/sethistory.h"
 #include "crate/smartmix/smartmixassist.h"
 #include "crate/stems/stemjobs.h"
+#include "crate/stems/stemreload.h"
 #ifdef __CRATE_INFERENCE__
 #include "crate/stems/appstemseparator.h"
 #endif
@@ -1044,6 +1045,22 @@ void CrateServerFeature::startLoading() {
         return pPreferences->separateWhilePlaying();
     };
     m_pStemJobs = std::make_unique<StemJobs>(std::move(stems));
+    // Stems that finish while their track is in a stopped deck play at once;
+    // a playing deck plays them from its next load (ST6.PR1)
+    StemReload::Options reload;
+    reload.load = [this](const TrackPointer& pTrack, const QString& group) {
+        emit loadTrackToPlayer(pTrack,
+                group,
+#ifdef __STEM__
+                mixxx::StemChannelSelection(),
+#endif
+                false);
+    };
+    m_pStemReload = std::make_unique<StemReload>(std::move(reload));
+    connect(m_pStemJobs.get(),
+            &StemJobs::stemsReady,
+            m_pStemReload.get(),
+            &StemReload::onStemsReady);
     connect(pPreferences,
             &CratePreferences::prefetchAutoDjChanged,
             this,
@@ -1079,6 +1096,7 @@ void CrateServerFeature::stopLoading() {
     for (CrateServerTrackModel* pModel : models) {
         pModel->setLoadCoordinator(nullptr);
     }
+    m_pStemReload.reset();
     m_pStemJobs.reset();
     m_pStemSync.reset();
     m_pLocalSeparator.reset();

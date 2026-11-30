@@ -590,6 +590,10 @@ void StemJobs::recordStems(const CrateTrackRef& track, const QString& sidecarPat
         m_options.pCache->refreshCompanions(track.serverId, track.entityUid);
     }
     emit playlistsChanged(track.serverId);
+    if (!uploaded) {
+        // The upload that follows does not change the sidecar
+        emit stemsReady(sidecarPath);
+    }
     if (!m_options.pDbConnectionPool) {
         return;
     }
