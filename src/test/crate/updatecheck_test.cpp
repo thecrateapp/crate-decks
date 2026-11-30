@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QWidget>
+#include <initializer_list>
 #include <memory>
 
 #include "crate/cratepreferences.h"
@@ -31,6 +32,26 @@ const QByteArray kRelease020 = QByteArrayLiteral(R"({
     "draft": false,
     "prerelease": false
 })");
+
+const QByteArray kRelease100Beta = QByteArrayLiteral(R"({
+    "tag_name": "decks-v1.0.0-beta",
+    "name": "Decks 1.0.0-beta",
+    "html_url": "https://github.com/thecrateapp/crate-decks/releases/tag/decks-v1.0.0-beta",
+    "draft": false,
+    "prerelease": true
+})");
+
+/// GitHub's answer to the list of releases: a JSON array
+QByteArray listOf(std::initializer_list<QByteArray> releases) {
+    QByteArray json = QByteArrayLiteral("[");
+    for (const QByteArray& release : releases) {
+        if (json.size() > 1) {
+            json += ',';
+        }
+        json += release;
+    }
+    return json + ']';
+}
 
 const QDateTime kNow =
         QDateTime::fromString(QStringLiteral("2026-12-01T10:00:00Z"), Qt::ISODate);
@@ -58,8 +79,26 @@ TEST(CrateUpdateVersionTest, ComparesTheReleaseTagWithTheBuild) {
             {"v0.2.0", "0.1.0", false},
             {"2.6.0", "0.1.0", false},
             {"decks-v0.2", "0.1.0", false},
-            {"decks-v0.2.0-rc1", "0.1.0", false},
+            {"decks-v0.2.0-", "0.1.0", false},
+            {"decks-v0.2.0_rc1", "0.1.0", false},
             {"", "0.1.0", false},
+            // Prereleases (decks-v1.0.0-beta, Diego, 2026-11-30) come before
+            // their version, ordered like SemVer
+            {"decks-v0.2.0-rc1", "0.1.0", true},
+            {"decks-v1.0.0-beta", "0.1.0", true},
+            {"decks-v1.0.0-beta", "1.0.0-beta", false},
+            {"decks-v1.0.0-beta", "1.0.0-beta-dev+g8163abc", true},
+            {"decks-v1.0.0-beta", "1.0.0-beta-unknown", true},
+            {"decks-v1.0.0-beta", "1.0.0-beta-5-g8163abc", false},
+            {"decks-v1.0.0-beta", "1.0.0", false},
+            {"decks-v1.0.0", "1.0.0-beta", true},
+            {"decks-v1.0.0", "1.0.0-beta-5-g8163abc", true},
+            {"decks-v1.0.0-beta", "1.0.0-alpha", true},
+            {"decks-v1.0.0-rc.1", "1.0.0-beta", true},
+            {"decks-v1.0.0-beta.2", "1.0.0-beta.1", true},
+            {"decks-v1.0.0-beta.10", "1.0.0-beta.2", true},
+            {"decks-v1.0.0-beta.2", "1.0.0-beta.10", false},
+            {"decks-v1.0.0-beta.1", "1.0.0-beta", true},
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(std::string(c.tag) + " vs " + c.build);
@@ -68,8 +107,42 @@ TEST(CrateUpdateVersionTest, ComparesTheReleaseTagWithTheBuild) {
     }
 }
 
+TEST(CrateUpdateVersionTest, TellsPrereleaseBuilds) {
+    using crate::update::isPrereleaseBuild;
+    EXPECT_TRUE(isPrereleaseBuild(QStringLiteral("1.0.0-beta")));
+    EXPECT_TRUE(isPrereleaseBuild(QStringLiteral("1.0.0-beta-5-g8163abc")));
+    EXPECT_TRUE(isPrereleaseBuild(QStringLiteral("1.0.0-beta-dev+g8163abc-modified")));
+    EXPECT_FALSE(isPrereleaseBuild(QStringLiteral("1.0.0")));
+    EXPECT_FALSE(isPrereleaseBuild(QStringLiteral("1.0.0-5-g8163abc")));
+    EXPECT_FALSE(isPrereleaseBuild(QStringLiteral("1.0.0-dev+g8163abc")));
+    EXPECT_FALSE(isPrereleaseBuild(QStringLiteral("1.0.0-unknown")));
+}
+
+TEST(CrateUpdateVersionTest, PicksTheNewestRelease) {
+    QByteArray release010 = kRelease020;
+    release010.replace("0.2.0", "0.1.0");
+    QByteArray release015 = kRelease020;
+    release015.replace("0.2.0", "0.1.5");
+    const Release release = crate::update::parseNewestRelease(
+            listOf({release010, kRelease020, release015}), false);
+    EXPECT_EQ(QStringLiteral("decks-v0.2.0"), release.tag);
+}
+
+TEST(CrateUpdateVersionTest, OffersPrereleasesOnlyToPrereleaseBuilds) {
+    const QByteArray releases = listOf({kRelease100Beta, kRelease020});
+    EXPECT_EQ(QStringLiteral("decks-v0.2.0"),
+            crate::update::parseNewestRelease(releases, false).tag);
+    const Release beta = crate::update::parseNewestRelease(releases, true);
+    EXPECT_EQ(QStringLiteral("decks-v1.0.0-beta"), beta.tag);
+    EXPECT_EQ(QStringLiteral("1.0.0-beta"), beta.version());
+    // A prerelease tag is one even when GitHub does not mark it
+    QByteArray unmarked = kRelease100Beta;
+    unmarked.replace("\"prerelease\": true", "\"prerelease\": false");
+    EXPECT_FALSE(crate::update::parseNewestRelease(listOf({unmarked}), false).isValid());
+}
+
 TEST(CrateUpdateVersionTest, ReadsTheLatestRelease) {
-    const Release release = crate::update::parseLatestRelease(kRelease020);
+    const Release release = crate::update::parseNewestRelease(listOf({kRelease020}), false);
     ASSERT_TRUE(release.isValid());
     EXPECT_EQ(QStringLiteral("decks-v0.2.0"), release.tag);
     EXPECT_EQ(QStringLiteral("0.2.0"), release.version());
@@ -79,17 +152,20 @@ TEST(CrateUpdateVersionTest, ReadsTheLatestRelease) {
 }
 
 TEST(CrateUpdateVersionTest, IgnoresWhatIsNotAPublishedDecksRelease) {
-    EXPECT_FALSE(crate::update::parseLatestRelease(QByteArrayLiteral("not json")).isValid());
-    EXPECT_FALSE(crate::update::parseLatestRelease(QByteArrayLiteral("[]")).isValid());
+    using crate::update::parseNewestRelease;
+    EXPECT_FALSE(parseNewestRelease(QByteArrayLiteral("not json"), true).isValid());
+    EXPECT_FALSE(parseNewestRelease(QByteArrayLiteral("[]"), true).isValid());
+    // One release object, as /releases/latest answers, is no list
+    EXPECT_FALSE(parseNewestRelease(kRelease020, true).isValid());
     QByteArray draft = kRelease020;
     draft.replace("\"draft\": false", "\"draft\": true");
-    EXPECT_FALSE(crate::update::parseLatestRelease(draft).isValid());
+    EXPECT_FALSE(parseNewestRelease(listOf({draft}), true).isValid());
     QByteArray prerelease = kRelease020;
     prerelease.replace("\"prerelease\": false", "\"prerelease\": true");
-    EXPECT_FALSE(crate::update::parseLatestRelease(prerelease).isValid());
+    EXPECT_FALSE(parseNewestRelease(listOf({prerelease}), false).isValid());
     QByteArray otherTag = kRelease020;
     otherTag.replace("decks-v0.2.0\",\n    \"name", "2.6.0\",\n    \"name");
-    EXPECT_FALSE(crate::update::parseLatestRelease(otherTag).isValid());
+    EXPECT_FALSE(parseNewestRelease(listOf({otherTag}), true).isValid());
 }
 
 TEST(CrateUpdateVersionTest, OnlyOpensPagesOfDecksReleases) {
@@ -99,11 +175,11 @@ TEST(CrateUpdateVersionTest, OnlyOpensPagesOfDecksReleases) {
     elsewhere.replace("https://github.com/thecrateapp/crate-decks/releases/tag/decks-v0.2.0",
             "https://example.com/decks");
     EXPECT_EQ(QUrl(QStringLiteral("https://github.com/thecrateapp/crate-decks/releases")),
-            crate::update::parseLatestRelease(elsewhere).page);
+            crate::update::parseNewestRelease(listOf({elsewhere}), false).page);
     QByteArray plainHttp = kRelease020;
     plainHttp.replace("https://github.com", "http://github.com");
     EXPECT_EQ(QUrl(QStringLiteral("https://github.com/thecrateapp/crate-decks/releases")),
-            crate::update::parseLatestRelease(plainHttp).page);
+            crate::update::parseNewestRelease(listOf({plainHttp}), false).page);
 }
 
 TEST(CrateUpdateVersionTest, ChecksAtMostOnceADay) {
@@ -138,7 +214,7 @@ class CrateUpdateCheckerTest : public testing::Test {
     QDateTime m_now = kNow;
 };
 
-TEST_F(CrateUpdateCheckerTest, AsksGitHubForTheLatestRelease) {
+TEST_F(CrateUpdateCheckerTest, AsksGitHubForTheReleases) {
     auto pChecker = makeChecker();
 
     EXPECT_TRUE(pChecker->checkIfDue());
@@ -147,7 +223,7 @@ TEST_F(CrateUpdateCheckerTest, AsksGitHubForTheLatestRelease) {
     const QNetworkRequest& request = m_network.last().request;
     EXPECT_EQ(QNetworkAccessManager::GetOperation, m_network.last().operation);
     EXPECT_EQ(QUrl(QStringLiteral(
-                      "https://api.github.com/repos/thecrateapp/crate-decks/releases/latest")),
+                      "https://api.github.com/repos/thecrateapp/crate-decks/releases?per_page=10")),
             request.url());
     EXPECT_EQ(QByteArrayLiteral("application/vnd.github+json"), request.rawHeader("Accept"));
     // A generic client name: nothing about the user
@@ -186,7 +262,7 @@ TEST_F(CrateUpdateCheckerTest, TellsOfANewerRelease) {
     QSignalSpy finished(pChecker.get(), &UpdateChecker::finished);
     pChecker->checkIfDue();
 
-    m_network.last().pReply->respond(200, kRelease020);
+    m_network.last().pReply->respond(200, listOf({kRelease020}));
 
     ASSERT_EQ(1, available.size());
     const auto release = available.first().first().value<Release>();
@@ -200,7 +276,33 @@ TEST_F(CrateUpdateCheckerTest, SaysNothingWhenTheBuildIsUpToDate) {
     QSignalSpy finished(pChecker.get(), &UpdateChecker::finished);
     pChecker->checkIfDue();
 
-    m_network.last().pReply->respond(200, kRelease020);
+    m_network.last().pReply->respond(200, listOf({kRelease020}));
+
+    EXPECT_TRUE(available.isEmpty());
+    EXPECT_EQ(1, finished.size());
+}
+
+TEST_F(CrateUpdateCheckerTest, TellsABetaBuildOfTheBeta) {
+    // A development build of 1.0.0-beta learns that the beta is out
+    auto pChecker = makeChecker(QStringLiteral("1.0.0-beta-dev+g8163abc"));
+    QSignalSpy available(pChecker.get(), &UpdateChecker::updateAvailable);
+    pChecker->checkIfDue();
+
+    m_network.last().pReply->respond(200, listOf({kRelease100Beta, kRelease020}));
+
+    ASSERT_EQ(1, available.size());
+    EXPECT_EQ(QStringLiteral("1.0.0-beta"), available.first().first().value<Release>().version());
+}
+
+TEST_F(CrateUpdateCheckerTest, AFinalBuildIsNotOfferedBetas) {
+    QByteArray beta110 = kRelease100Beta;
+    beta110.replace("1.0.0-beta", "1.1.0-beta");
+    auto pChecker = makeChecker(QStringLiteral("1.0.0"));
+    QSignalSpy available(pChecker.get(), &UpdateChecker::updateAvailable);
+    QSignalSpy finished(pChecker.get(), &UpdateChecker::finished);
+    pChecker->checkIfDue();
+
+    m_network.last().pReply->respond(200, listOf({beta110}));
 
     EXPECT_TRUE(available.isEmpty());
     EXPECT_EQ(1, finished.size());
@@ -231,7 +333,7 @@ TEST_F(CrateUpdateCheckerTest, StaysQuietWithoutARelease) {
 TEST_F(CrateUpdateCheckerTest, NoticeOpensTheReleasePage) {
     QWidget mainWindow;
     QUrl opened;
-    const Release release = crate::update::parseLatestRelease(kRelease020);
+    const Release release = crate::update::parseNewestRelease(listOf({kRelease020}), false);
     crate::CrateDialog* pNotice = crate::createUpdateNotice(
             release,
             QStringLiteral("0.1.0-dev+g8163abc"),
@@ -279,7 +381,7 @@ TEST_F(CrateUpdateCheckerTest, StartShowsTheNoticeOverTheMainWindow) {
     ASSERT_NE(nullptr, pChecker);
     ASSERT_EQ(1, m_network.sent.size());
 
-    m_network.last().pReply->respond(200, kRelease020);
+    m_network.last().pReply->respond(200, listOf({kRelease020}));
 
     auto* pNotice = mainWindow.findChild<crate::CrateDialog*>(QStringLiteral("crateUpdateNotice"));
     ASSERT_NE(nullptr, pNotice);

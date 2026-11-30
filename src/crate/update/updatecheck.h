@@ -20,16 +20,16 @@ namespace crate::update {
 // latest release of its repository and, if it is newer than the build, says
 // so. It never downloads nor installs anything.
 
-/// GitHub's latest published release of Decks' repository: drafts and
-/// prereleases never are.
-inline constexpr char kLatestReleaseUrl[] =
-        "https://api.github.com/repos/thecrateapp/crate-decks/releases/latest";
+/// The releases of Decks' repository, newest first. Not /releases/latest,
+/// which skips prereleases such as decks-v1.0.0-beta.
+inline constexpr char kReleasesUrl[] =
+        "https://api.github.com/repos/thecrateapp/crate-decks/releases?per_page=10";
 /// Where a release page that does not look like one of Decks' leads instead.
 inline constexpr char kReleasesPageUrl[] = "https://github.com/thecrateapp/crate-decks/releases";
 
 /// A published release of Decks.
 struct Release {
-    /// "decks-v0.2.0"
+    /// "decks-v0.2.0", "decks-v1.0.0-beta"
     QString tag;
     /// Its GitHub page.
     QUrl page;
@@ -37,21 +37,28 @@ struct Release {
     bool isValid() const {
         return !tag.isEmpty();
     }
-    /// "0.2.0"
+    /// "0.2.0", "1.0.0-beta"
     QString version() const;
 };
 
-/// Whether the release `tag` ("decks-vX.Y.Z") is newer than the build
-/// `buildVersion` (crate::buildVersion(): "0.1.0", "0.1.0-5-g<hash>",
-/// "0.1.0-dev+g<hash>"). A build without a tag comes before the version it
-/// names; commits after a tag come after it. Anything but a decks-vX.Y.Z
-/// tag is never newer.
+/// Whether the release `tag` ("decks-vX.Y.Z" or "decks-vX.Y.Z-<pre>") is
+/// newer than the build `buildVersion` (crate::buildVersion(): "1.0.0-beta",
+/// "1.0.0-beta-5-g<hash>", "1.0.0-beta-dev+g<hash>", "1.0.0"). Versions are
+/// ordered like SemVer: a prerelease comes before its version. A build
+/// without a tag comes before the version it names; commits after a tag come
+/// after it. Anything but a Decks tag is never newer.
 bool isNewer(const QString& tag, const QString& buildVersion);
 
-/// The release in GitHub's answer, or an invalid one if it is no published
-/// Decks release. Its page is the repository's releases page unless the
-/// answer's is an https release page of the repository.
-Release parseLatestRelease(const QByteArray& json);
+/// Whether `buildVersion` is a prerelease ("1.0.0-beta", also before its tag
+/// or after it): only then are prereleases offered.
+bool isPrereleaseBuild(const QString& buildVersion);
+
+/// The newest published Decks release in GitHub's list of releases (a JSON
+/// array), or an invalid one if there is none. Drafts never count;
+/// prereleases (marked by GitHub or by their tag) only with
+/// `includePrereleases`. Its page is the repository's releases page unless
+/// the answer's is an https release page of the repository.
+Release parseNewestRelease(const QByteArray& json, bool includePrereleases);
 
 /// Whether a check is due at `now` after the last one at `lastCheck`
 /// (invalid if there was none): a day later, or if the clock went back.
