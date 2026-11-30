@@ -94,6 +94,9 @@ class MixxxMainWindow : public QMainWindow {
 
   signals:
     void skinLoaded();
+    /// Crate Decks: initialize() has finished; with QOpenGL it runs inside
+    /// the event loop, once the first OpenGL window is exposed
+    void initialized();
     /// used to uncheck the menu when the dialog of developer tools is closed
     void developerToolsDlgClosed(int r);
     void closeDeveloperToolsDlgChecked(int r);

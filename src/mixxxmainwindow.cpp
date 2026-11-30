@@ -460,6 +460,9 @@ void MixxxMainWindow::initialize() {
         // AutoDj is second from the top by default, all features collapsed).
         pLibrary->showAutoDJ();
     }
+
+    // Crate Decks: for --smoke-test (main.cpp)
+    emit initialized();
 }
 
 MixxxMainWindow::~MixxxMainWindow() {
