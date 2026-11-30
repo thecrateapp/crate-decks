@@ -124,7 +124,8 @@ jobs:
 
       - name: "Fetch ONNX Runtime"
         # The CPU build that both packages bundle for local stem separation
-        # (MIT), pinned by version and SHA-256
+        # (MIT), pinned by version and SHA-256, with its provider bridge for
+        # the CUDA library that Decks downloads when the system has CUDA
         run: python3 tools/crate-stems/fetch_onnxruntime.py linux-x64 "${{ runner.temp }}/onnxruntime"
 
       - name: "Restore ccache cache"
@@ -240,6 +241,8 @@ jobs:
           python3 tools/crate-brand/check_install.py "$RUNNER_TEMP/install"
           # ONNX Runtime and its licence, in Decks' own folders
           test -f "$RUNNER_TEMP/install/lib/crate-decks/libonnxruntime.so.1"
+          # Its provider bridge, for the CUDA library downloaded on first use
+          test -f "$RUNNER_TEMP/install/lib/crate-decks/libonnxruntime_providers_shared.so"
           test -f "$RUNNER_TEMP/install/share/doc/crate-decks/onnxruntime/LICENSE"
           test -f "$RUNNER_TEMP/install/share/doc/crate-decks/onnxruntime/ThirdPartyNotices.txt"
 
