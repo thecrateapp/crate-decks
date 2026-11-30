@@ -5677,6 +5677,7 @@ if(CRATE)
         src/test/crate/sethistory_test.cpp
         src/test/crate/sidecarplayback_test.cpp
         src/test/crate/smartmixdirector_test.cpp
+        src/test/crate/smartmixdirector_stems_test.cpp
         src/test/crate/stemanalyzer_test.cpp
         src/test/crate/stemdsp_test.cpp
         src/test/crate/stemjobs_test.cpp

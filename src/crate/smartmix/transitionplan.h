@@ -59,6 +59,25 @@ struct TransitionPlanLimits {
     qint64 incomingLatestEndMs = 0;
 };
 
+/// What a plan does with the decks' stems (STEM-D10), on decks that play
+/// them: Decks' local refinement adds these to the server's plan. None by
+/// default, and in every plan of the server.
+struct TransitionPlanStemActions {
+    /// The outgoing deck's vocals are muted across the transition.
+    bool muteOutgoingVocals = false;
+    /// The incoming deck plays only its drums until the plan's bass handoff
+    /// (handoffProgress).
+    bool drumsOnlyEntry = false;
+    /// The plan's bass handoff swaps the bass stems instead of cutting the
+    /// low EQs.
+    bool bassOnStems = false;
+
+    bool any() const {
+        return muteOutgoingVocals || drumsOnlyEntry || bassOnStems;
+    }
+    bool operator==(const TransitionPlanStemActions& other) const = default;
+};
+
 struct TransitionPlanCandidate;
 
 /// One Smart Mix transition as the server planned it: one item of `plans` in
@@ -110,6 +129,7 @@ struct TransitionPlan {
     static constexpr double kMaxTempoRatio = 1.06;
 
     using Limits = TransitionPlanLimits;
+    using StemActions = TransitionPlanStemActions;
 
     /// Lowercase entity uids of the edge.
     QString outgoingTrackEntityUid;
@@ -151,6 +171,8 @@ struct TransitionPlan {
     /// Which entry of the server's menu this plan is: 0 for the plan the
     /// server picked, or the candidate playable() chose instead.
     int candidateIndex = 0;
+    /// What it does with the stems: only a local refinement sets them.
+    StemActions stemActions;
 
     /// The planner's short cut, a crossfade this short when no window fits
     /// (`manual_ramp_ms` of the server's policy, which `policyLimits` does

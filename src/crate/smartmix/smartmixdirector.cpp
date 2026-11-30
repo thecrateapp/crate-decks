@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "control/controlproxy.h"
@@ -30,6 +31,18 @@ constexpr int kOrientationRight = 2;
 constexpr double kMaxPregain = 4.0;
 // The crossfader's position is found by bisection to this precision.
 constexpr int kCrossfaderBisections = 32;
+
+/// The stems of a deck that plays a sidecar, in its order (STEM-D9).
+constexpr int kStems = 4;
+constexpr int kBassStem = 1;
+constexpr int kOtherStem = 2;
+constexpr int kVocalsStem = 3;
+
+/// `[ChannelN_StemM]`, M from 1: the group of a deck's stem.
+QString stemGroup(const QString& deckGroup, int stem) {
+    return deckGroup.chopped(1) + QStringLiteral("_Stem") + QString::number(stem + 1) +
+            QChar(']');
+}
 
 class EngineEnvironment : public SmartMixEnvironment {
   public:
@@ -144,7 +157,19 @@ struct SmartMixDirector::Deck {
               lowGain(std::make_unique<ControlAutomation>(
                       ConfigKey(eqmap::effectGroup(group), eqmap::kLowGain))),
               rate(std::make_unique<ControlAutomation>(
-                      ConfigKey(group, QStringLiteral("rate_ratio")))) {
+                      ConfigKey(group, QStringLiteral("rate_ratio")))),
+              stemCount(group,
+                      QStringLiteral("stem_count"),
+                      nullptr,
+                      ControlFlag::NoAssertIfMissing) {
+        for (int stem = 0; stem < kStems; ++stem) {
+            stemVolume[stem] = std::make_unique<ControlAutomation>(
+                    ConfigKey(stemGroup(group, stem), QStringLiteral("volume")));
+            stemMute[stem] = std::make_unique<ControlProxy>(stemGroup(group, stem),
+                    QStringLiteral("mute"),
+                    nullptr,
+                    ControlFlag::NoAssertIfMissing);
+        }
     }
 
     QString group;
@@ -168,6 +193,12 @@ struct SmartMixDirector::Deck {
     std::unique_ptr<ControlAutomation> pregain;
     std::unique_ptr<ControlAutomation> lowGain;
     std::unique_ptr<ControlAutomation> rate;
+    /// The stems of a deck that plays them (`stem_count` 4): drums, bass,
+    /// other and vocals.
+    ControlProxy stemCount;
+    std::array<std::unique_ptr<ControlAutomation>, kStems> stemVolume;
+    std::array<std::unique_ptr<ControlProxy>, kStems> stemMute;
+    std::array<double, kStems> stemVolumeBefore = {1.0, 1.0, 1.0, 1.0};
     /// The values from before the transition, which a cancelled one puts
     /// back.
     double pregainBefore = 1.0;
@@ -185,6 +216,17 @@ struct SmartMixDirector::Deck {
 
     bool isPlaying() const {
         return play.toBool();
+    }
+    bool hasStems() const {
+        return stemCount.valid() && stemCount.get() >= kStems;
+    }
+    /// Sets the stem's volume to `gain` times the DJ's; a stem the DJ muted
+    /// is left alone.
+    void setStem(int stem, double gain) {
+        if (stemMute[stem]->valid() && stemMute[stem]->toBool()) {
+            return;
+        }
+        stemVolume[stem]->set(stemVolumeBefore[stem] * gain);
     }
 };
 
@@ -302,6 +344,9 @@ std::unique_ptr<SmartMixDirector::Deck> SmartMixDirector::connectDeck(const QStr
     watchOverrides(pDeck->pregain.get());
     watchOverrides(pDeck->lowGain.get());
     watchOverrides(pDeck->rate.get());
+    for (const auto& pStem : pDeck->stemVolume) {
+        watchOverrides(pStem.get());
+    }
     return pDeck;
 }
 
@@ -548,6 +593,22 @@ void SmartMixDirector::prepare() {
         pDeck->rateBefore = pDeck->rate->get();
         pDeck->quantizeBefore = pDeck->quantize.get();
         pDeck->syncBefore = pDeck->syncEnabled.get();
+        for (int stem = 0; stem < kStems; ++stem) {
+            pDeck->stemVolumeBefore[stem] = pDeck->stemVolume[stem]->get();
+        }
+    }
+    // The stem actions the decks can play: on decks that play stems
+    const TransitionPlan::StemActions& actions = m_plan->stemActions;
+    TransitionPlan::StemActions& played = m_report.stemActions;
+    played.muteOutgoingVocals = actions.muteOutgoingVocals && outgoing.hasStems();
+    played.drumsOnlyEntry = actions.drumsOnlyEntry && incoming.hasStems();
+    played.bassOnStems = actions.bassOnStems && m_plan->hasBassHandoff() &&
+            outgoing.hasStems() && incoming.hasStems();
+    if (actions.any()) {
+        kLogger.info() << "Stem actions: vocals out" << played.muteOutgoingVocals
+                       << "drums-only entry" << played.drumsOnlyEntry << "bass on stems"
+                       << played.bassOnStems << "(asked" << actions.muteOutgoingVocals
+                       << actions.drumsOnlyEntry << actions.bassOnStems << ")";
     }
     outgoing.pregainBase = outgoing.pregainBefore;
     outgoing.lowCutDbBase = outgoing.lowGain->isValid()
@@ -746,7 +807,11 @@ void SmartMixDirector::applyMix(double progress) {
     outgoing.pregain->set(std::clamp(outgoing.pregainBase * outgoingLevel, 0.0, kMaxPregain));
     incoming.pregain->set(std::clamp(incoming.pregainBase * incomingLevel, 0.0, kMaxPregain));
 
-    if (plan.hasBassHandoff()) {
+    if (m_report.stemActions.bassOnStems) {
+        // The bass stems swap instead (applyStems()): the lows stay
+        outgoing.lowGain->set(eqmap::lowGainForCutDb(outgoing.lowCutDbBase));
+        incoming.lowGain->set(eqmap::kNeutralGain);
+    } else if (plan.hasBassHandoff()) {
         outgoing.lowGain->set(eqmap::lowGainForCutDb(outgoing.lowCutDbBase +
                 curves::bassCutDb(curves::Role::Outgoing, progress, plan.handoffProgress)));
         incoming.lowGain->set(eqmap::lowGainForCutDb(
@@ -756,6 +821,34 @@ void SmartMixDirector::applyMix(double progress) {
     }
     if (plan.isBeatmatch()) {
         incoming.rate->set(plan.incomingTempoRatio * outgoingRate());
+    }
+    applyStems(progress);
+}
+
+void SmartMixDirector::applyStems(double progress) {
+    const TransitionPlan::StemActions& actions = m_report.stemActions;
+    if (!actions.any()) {
+        return;
+    }
+    Deck& outgoing = *m_pOutgoing;
+    Deck& incoming = *m_pIncoming;
+    // The swaps of the bass handoff's shape (curves::swapProgress()): the
+    // outgoing vocals over the start of the overlap, the incoming stems and
+    // the basses around the plan's handoff
+    const double vocalsOut = curves::swapProgress(progress, 0.0);
+    const double handoff = curves::swapProgress(progress, m_plan->handoffProgress);
+    if (actions.muteOutgoingVocals) {
+        outgoing.setStem(kVocalsStem, 1.0 - vocalsOut);
+    }
+    if (actions.bassOnStems) {
+        outgoing.setStem(kBassStem, 1.0 - handoff);
+    }
+    if (actions.bassOnStems || actions.drumsOnlyEntry) {
+        incoming.setStem(kBassStem, handoff);
+    }
+    if (actions.drumsOnlyEntry) {
+        incoming.setStem(kOtherStem, handoff);
+        incoming.setStem(kVocalsStem, handoff);
     }
 }
 
@@ -827,6 +920,15 @@ void SmartMixDirector::restoreDecks() {
     }
     outgoing.pregain->set(outgoing.pregainBefore);
     outgoing.lowGain->set(outgoing.lowGainBefore);
+    if (m_report.stemActions.any()) {
+        // Both decks' stems as the DJ had them: the incoming deck plays on
+        // with all of them, the outgoing one has stopped or plays on
+        for (Deck* pDeck : {&outgoing, &incoming}) {
+            for (int stem = 0; stem < kStems; ++stem) {
+                pDeck->stemVolume[stem]->set(pDeck->stemVolumeBefore[stem]);
+            }
+        }
+    }
 }
 
 void SmartMixDirector::commit() {
@@ -844,6 +946,9 @@ void SmartMixDirector::commit() {
         pDeck->rate->commit();
         pDeck->pregain->commit();
         pDeck->lowGain->commit();
+        for (const auto& pStem : pDeck->stemVolume) {
+            pStem->commit();
+        }
     }
     if (m_pMixer) {
         m_pMixer->crossfader->commit();
