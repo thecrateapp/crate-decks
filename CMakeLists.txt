@@ -5489,6 +5489,10 @@ endif()
 option(CRATE "Crate server integration: library, analysis and Smart Mix" ON)
 if(CRATE)
   target_compile_definitions(mixxx-lib PUBLIC __CRATE__)
+  # crate::ModelStore inflates the GPU provider libraries it downloads from
+  # inside NuGet packages (ST4.PR4)
+  find_package(ZLIB REQUIRED)
+  target_link_libraries(mixxx-lib PRIVATE ZLIB::ZLIB)
   target_sources(
     mixxx-lib
     PRIVATE
@@ -5845,6 +5849,26 @@ if(CRATE)
         "/prefix/${CRATE_ONNXRUNTIME_INSTALL_DIR}/${CRATE_ONNXRUNTIME_INSTALL_NAME}"
       )
     endif()
+    # The provider bridge of the Linux build, through which Decks registers
+    # the CUDA provider library that it downloads (ST4.PR4)
+    get_filename_component(
+      CRATE_ONNXRUNTIME_LIBRARY_DIR
+      "${ONNXRUNTIME_LIBRARY}"
+      DIRECTORY
+    )
+    if(
+      UNIX
+      AND NOT APPLE
+      AND
+        EXISTS
+          "${CRATE_ONNXRUNTIME_LIBRARY_DIR}/libonnxruntime_providers_shared.so"
+    )
+      install(
+        FILES
+          "${CRATE_ONNXRUNTIME_LIBRARY_DIR}/libonnxruntime_providers_shared.so"
+        DESTINATION "${CRATE_ONNXRUNTIME_INSTALL_DIR}"
+      )
+    endif()
     file(REAL_PATH "${ONNXRUNTIME_LIBRARY}" CRATE_ONNXRUNTIME_LIBRARY_FILE)
     install(
       FILES "${CRATE_ONNXRUNTIME_LIBRARY_FILE}"
@@ -5899,6 +5923,14 @@ if(CRATE)
     if(UNIX AND NOT APPLE)
       # dlopen()
       target_link_libraries(mixxx-lib PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    # The DirectML build of ONNX Runtime (Windows, ST4.PR4)
+    if(WIN32 AND EXISTS "${ONNXRUNTIME_INCLUDE_DIR}/dml_provider_factory.h")
+      set_property(
+        SOURCE src/crate/inference/inferenceruntime.cpp
+        APPEND
+        PROPERTY COMPILE_DEFINITIONS CRATE_INFERENCE_DIRECTML
+      )
     endif()
     if(BUILD_TESTING)
       target_sources(

@@ -12,20 +12,20 @@
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <clocale>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
 
+#include "crate/inference/modelstore.h"
 #include "util/logger.h"
 
+// CRATE_INFERENCE_DIRECTML: set by CMakeLists.txt for ONNX Runtime's
+// DirectML build, whose DirectML entry point is resolved at run time.
 #ifdef Q_OS_WIN
 #include <windows.h>
-#if __has_include(<dml_provider_factory.h>)
-#include <dml_provider_factory.h>
-#define CRATE_INFERENCE_DIRECTML
-#endif
 #else
 #include <dlfcn.h>
 #include <locale.h>
@@ -55,8 +55,11 @@ const QString kCudaProviderName = QStringLiteral("CUDAExecutionProvider");
 const QString kDirectMlProviderName = QStringLiteral("DmlExecutionProvider");
 const QString kCoreMlProviderName = QStringLiteral("CoreMLExecutionProvider");
 const std::string kWebGpuProviderName = "WebGpuExecutionProvider";
-// The name the WebGPU plugin library is registered with.
+// The names the plugin libraries are registered with.
 const char* const kWebGpuPluginRegistration = "crate_webgpu";
+const char* const kCudaPluginRegistration = "crate_cuda";
+const std::string kCudaProviderNameStd = "CUDAExecutionProvider";
+const QString kDirectMlLibrary = QStringLiteral("DirectML.dll");
 // The metadata key ONNX Runtime sets to "1" on a discrete GPU.
 const char* const kDiscreteGpuKey = "Discrete";
 
@@ -78,6 +81,11 @@ const QStringList kCudaSystemLibraries = {
 const QString kNvmlLibrary = QStringLiteral("nvml.dll");
 #else
 const QString kCudaProviderLibrary = QStringLiteral("libonnxruntime_providers_cuda.so");
+#ifdef Q_OS_LINUX
+// The packages carry the CPU build: the CUDA provider library is a
+// download, registered as a plugin (ST4.PR4)
+#define CRATE_INFERENCE_CUDA_DOWNLOAD
+#endif
 const QString kWebGpuPluginLibrary = QStringLiteral("libonnxruntime_providers_webgpu.so");
 const QStringList kCudaSystemLibraries = {
         QStringLiteral("libcuda.so.1"),
@@ -464,6 +472,24 @@ bool InferenceSystem::hasProviderLibrary(const QString& fileName) const {
     return !directory.isEmpty() && QFileInfo(QDir(directory).filePath(fileName)).isFile();
 }
 
+bool InferenceSystem::hasFile(const QString& path) const {
+    const QFileInfo info(path);
+    return info.isFile() && !info.isSymLink();
+}
+
+bool InferenceSystem::loadLibrary(const QString& path, QString* pError) const {
+    DynamicLibrary library(path);
+    if (!library.isLoaded()) {
+        if (pError) {
+            *pError = library.error();
+        }
+        return false;
+    }
+    // Stays loaded for the rest of the process
+    library.release();
+    return true;
+}
+
 std::optional<qint64> InferenceSystem::freeVideoMemory(
         InferenceProvider provider, int deviceId) const {
     if (provider == InferenceProvider::Cuda) {
@@ -480,6 +506,8 @@ struct InferenceRuntime::Impl {
     std::shared_ptr<Ort::Env> pEnv;
     /// The WebGPU device of the plugin library, once registered.
     std::optional<Ort::ConstEpDevice> webGpuPluginDevice;
+    /// The CUDA device of the downloaded provider library, once registered.
+    std::optional<Ort::ConstEpDevice> cudaPluginDevice;
 };
 
 struct InferenceSession::Impl {
@@ -537,6 +565,11 @@ InferenceProviderStatus InferenceRuntime::providerStatus(Provider provider) cons
     return status;
 }
 
+void InferenceRuntime::forgetProviders() {
+    const QMutexLocker locker(&m_mutex);
+    m_statuses.clear();
+}
+
 InferenceSessionConfig InferenceRuntime::sessionConfig(Provider provider) const {
     InferenceSessionConfig config;
     config.intraOpThreads = m_options.intraOpThreads;
@@ -559,6 +592,33 @@ InferenceSessionConfig InferenceRuntime::sessionConfig(Provider provider) const 
     return config;
 }
 
+namespace {
+
+/// Registers the plugin library at `path` in `env`, unless `findDevice`
+/// finds its device already, and sets `pDevice` to it. Returns why it does
+/// not load, or an empty string.
+QString registerPlugin(Ort::Env& env,
+        const char* registrationName,
+        const QString& path,
+        const std::function<std::optional<Ort::ConstEpDevice>()>& findDevice,
+        std::optional<Ort::ConstEpDevice>* pDevice) {
+    try {
+        const ScopedCLocale cLocale;
+        // Another runtime of this process may have registered it in the
+        // shared environment already.
+        *pDevice = findDevice();
+        if (!*pDevice) {
+            env.RegisterExecutionProviderLibrary(registrationName, toOrtPath(path));
+            *pDevice = findDevice();
+        }
+    } catch (const Ort::Exception& exception) {
+        return QStringLiteral("%1 does not load: %2").arg(path, errorText(exception));
+    }
+    return QString();
+}
+
+} // namespace
+
 InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const {
     InferenceProviderStatus status;
     status.provider = provider;
@@ -572,15 +632,17 @@ InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const 
         status.available = true;
         return status;
     case Provider::Cuda: {
-        if (!built.contains(kCudaProviderName)) {
+        const bool builtIn = built.contains(kCudaProviderName);
+#ifdef CRATE_INFERENCE_CUDA_DOWNLOAD
+        const bool downloadable = !m_options.providerLibraryDirectory.isEmpty();
+#else
+        const bool downloadable = false;
+#endif
+        if (!builtIn && !downloadable) {
             status.reason = QStringLiteral("this ONNX Runtime build has no CUDA provider");
             return status;
         }
-        if (!m_pSystem->hasProviderLibrary(kCudaProviderLibrary)) {
-            status.reason = QStringLiteral("%1 is not installed next to ONNX Runtime")
-                                    .arg(kCudaProviderLibrary);
-            return status;
-        }
+        // Decks never installs CUDA: without the system's, nothing helps
         for (const QString& library : kCudaSystemLibraries) {
             QString error;
             if (!m_pSystem->canLoadLibrary(library, &error)) {
@@ -590,19 +652,83 @@ InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const 
                 return status;
             }
         }
+        if (builtIn) {
+            if (!m_pSystem->hasProviderLibrary(kCudaProviderLibrary)) {
+                status.reason = QStringLiteral("%1 is not installed next to ONNX Runtime")
+                                        .arg(kCudaProviderLibrary);
+                return status;
+            }
+            status.available = true;
+            return status;
+        }
+        // The CPU build of the packages: the provider library downloaded to
+        // Decks' data folder, registered as a plugin
+        const QString pluginPath =
+                QDir(m_options.providerLibraryDirectory).filePath(kCudaProviderLibrary);
+        if (!m_pSystem->hasFile(pluginPath)) {
+            status.reason = QStringLiteral("the CUDA provider library is not downloaded");
+            status.download = kCudaProviderModel;
+            return status;
+        }
+        // CUDA counts its GPUs fastest first; the device of `deviceId`
+        const auto findDevice = [this]() -> std::optional<Ort::ConstEpDevice> {
+            int index = 0;
+            std::optional<Ort::ConstEpDevice> first;
+            for (const Ort::ConstEpDevice& device : m_pImpl->pEnv->GetEpDevices()) {
+                if (device.EpName() != kCudaProviderNameStd ||
+                        device.Device().Type() != OrtHardwareDeviceType_GPU) {
+                    continue;
+                }
+                if (index++ == m_options.deviceId) {
+                    return device;
+                }
+                if (!first) {
+                    first = device;
+                }
+            }
+            return first;
+        };
+        status.reason = registerPlugin(*m_pImpl->pEnv,
+                kCudaPluginRegistration,
+                pluginPath,
+                findDevice,
+                &m_pImpl->cudaPluginDevice);
+        if (!status.reason.isEmpty()) {
+            return status;
+        }
+        status.available = m_pImpl->cudaPluginDevice.has_value();
+        if (!status.available) {
+            status.reason = QStringLiteral("the CUDA provider finds no GPU");
+        }
+        return status;
+    }
+    case Provider::DirectMl: {
+        if (!built.contains(kDirectMlProviderName)) {
+            status.reason = QStringLiteral("this ONNX Runtime build has no DirectML provider");
+            return status;
+        }
+        if (m_options.providerLibraryDirectory.isEmpty()) {
+            status.reason = QStringLiteral("DirectML.dll is not downloaded");
+            return status;
+        }
+        // ONNX Runtime loads DirectML.dll when a session needs it, by name;
+        // loaded first from Decks' data folder, that one is used, and never
+        // the older one in System32
+        const QString libraryPath =
+                QDir(m_options.providerLibraryDirectory).filePath(kDirectMlLibrary);
+        if (!m_pSystem->hasFile(libraryPath)) {
+            status.reason = QStringLiteral("DirectML.dll is not downloaded");
+            status.download = kDirectMlModel;
+            return status;
+        }
+        QString error;
+        if (!m_pSystem->loadLibrary(libraryPath, &error)) {
+            status.reason = QStringLiteral("%1 does not load: %2").arg(libraryPath, error);
+            return status;
+        }
         status.available = true;
         return status;
     }
-    case Provider::DirectMl:
-#ifdef CRATE_INFERENCE_DIRECTML
-        status.available = built.contains(kDirectMlProviderName);
-        if (!status.available) {
-            status.reason = QStringLiteral("this ONNX Runtime build has no DirectML provider");
-        }
-#else
-        status.reason = QStringLiteral("DirectML needs Windows and the DirectML build");
-#endif
-        return status;
     case Provider::CoreMl:
         status.available = built.contains(kCoreMlProviderName);
         if (!status.available) {
@@ -624,8 +750,7 @@ InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const 
             status.reason = QStringLiteral("the WebGPU plugin %1 is not installed").arg(pluginPath);
             return status;
         }
-        try {
-            const ScopedCLocale cLocale;
+        {
             // The plugin takes one device. It runs on its default adapter,
             // which on a laptop with an integrated and an NVIDIA GPU is the
             // NVIDIA one whatever device it gets (measured in ST4.PR1), so it
@@ -648,18 +773,14 @@ InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const 
                 }
                 return found;
             };
-            // Another runtime of this process may have registered it in the
-            // shared environment already.
-            m_pImpl->webGpuPluginDevice = findDevice();
-            if (!m_pImpl->webGpuPluginDevice) {
-                m_pImpl->pEnv->RegisterExecutionProviderLibrary(
-                        kWebGpuPluginRegistration, toOrtPath(pluginPath));
-                m_pImpl->webGpuPluginDevice = findDevice();
+            status.reason = registerPlugin(*m_pImpl->pEnv,
+                    kWebGpuPluginRegistration,
+                    pluginPath,
+                    findDevice,
+                    &m_pImpl->webGpuPluginDevice);
+            if (!status.reason.isEmpty()) {
+                return status;
             }
-        } catch (const Ort::Exception& exception) {
-            status.reason = QStringLiteral("the WebGPU plugin does not load: %1")
-                                    .arg(errorText(exception));
-            return status;
         }
         status.available = m_pImpl->webGpuPluginDevice.has_value();
         if (!status.available) {
@@ -705,9 +826,11 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
     }
 
     std::optional<Ort::ConstEpDevice> webGpuPluginDevice;
+    std::optional<Ort::ConstEpDevice> cudaPluginDevice;
     {
         const QMutexLocker locker(&m_mutex);
         webGpuPluginDevice = m_pImpl->webGpuPluginDevice;
+        cudaPluginDevice = m_pImpl->cudaPluginDevice;
     }
     const auto create = [&](Provider sessionProvider, QString* pCreateError)
             -> std::unique_ptr<InferenceSession> {
@@ -729,6 +852,14 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
             case Provider::Cpu:
                 break;
             case Provider::Cuda: {
+                if (cudaPluginDevice) {
+                    // The downloaded provider library (ST4.PR4)
+                    options.AppendExecutionProvider_V2(*m_pImpl->pEnv,
+                            {*cudaPluginDevice},
+                            std::unordered_map<std::string, std::string>{
+                                    {"arena_extend_strategy", "kSameAsRequested"}});
+                    break;
+                }
                 Ort::CUDAProviderOptions cudaOptions;
                 cudaOptions.Update({
                         {"device_id", std::to_string(m_options.deviceId)},
@@ -749,8 +880,10 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
                     throw Ort::Exception("this ONNX Runtime has no DirectML provider", ORT_FAIL);
                 }
                 Ort::ThrowOnError(appendDml(options, m_options.deviceId));
-#endif
                 break;
+#else
+                throw Ort::Exception("DirectML needs ONNX Runtime's DirectML build", ORT_FAIL);
+#endif
             }
             case Provider::CoreMl:
                 options.AppendExecutionProvider("CoreML", {});
