@@ -202,8 +202,9 @@ class SmartMixSection : public PrefsSection {
 };
 
 /// "This computer" (hybrid laptop plan §2 and §3): drawing with the discrete
-/// GPU, offered only where there is one (or where it is already on), and the
-/// system check, run again from here with its results under the button.
+/// GPU, offered only where there is one (or where it is already on), the
+/// daily check for a new release (plan F9.PR4), and the system check, run
+/// again from here with its results under the button.
 class SystemSection : public PrefsSection {
     Q_OBJECT
   public:
@@ -218,6 +219,10 @@ class SystemSection : public PrefsSection {
     QCheckBox* discreteGpu() const {
         return m_pDiscreteGpu;
     }
+    /// The daily check for a new release (plan F9.PR4).
+    QCheckBox* checkForUpdates() const {
+        return m_pCheckForUpdates;
+    }
     QPushButton* runCheck() const {
         return m_pRun;
     }
@@ -227,6 +232,7 @@ class SystemSection : public PrefsSection {
 
   private:
     QCheckBox* m_pDiscreteGpu;
+    QCheckBox* m_pCheckForUpdates;
     QPushButton* m_pRun;
     SystemCheckView* m_pView;
 };

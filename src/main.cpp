@@ -23,6 +23,7 @@
 #include "crate/crateservers.h"
 #include "crate/system/gpus.h"
 #include "crate/ui/cratefirstrun.h"
+#include "crate/ui/updatenotice.h"
 #endif
 #include "errordialoghandler.h"
 #include "mixxxapplication.h"
@@ -168,8 +169,11 @@ int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
             // Crate Decks: once, the first start over the main window:
             // connect a Crate server, the sound output and, optionally,
             // local music folders, instead of Mixxx's first-run dialogs.
+            // Also, at most once a day, whether a newer release is out (plan
+            // F9.PR4); not while the first start is pending.
             if (!args.getSmokeTest()) {
                 QTimer::singleShot(0, &mainWindow, [&mainWindow, pCoreServices] {
+                    crate::startUpdateCheck(pCoreServices->getSettings(), &mainWindow);
                     crate::offerFirstRun(pCoreServices->getSettings(),
                             crate::CrateServers::instance(),
                             crate::firstRunServices(pCoreServices.get()),

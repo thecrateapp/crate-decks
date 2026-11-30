@@ -2014,6 +2014,16 @@ Esquema previsto (se detallará en un plan propio cuando GU2 lo apruebe):
   - Página en `app/docs` y entrada en la web (solo cuando Diego lo pida).
 - **Notas de release:** `docs/releases/decks-vX.Y.Z.md` en el repo del fork, usado como `body_path`.
 
+**Implementado (F9.PR4, 2026-11-30)**, rama `feat/decks-update-check`. Desviaciones y detalles:
+
+- La comprobación vive en `src/crate/update/updatecheck.{h,cpp}` y el aviso en `src/crate/ui/updatenotice.{h,cpp}`; `main.cpp` la arranca con una línea junto al primer arranque. No corre mientras el primer arranque está pendiente ni con `--smoke-test`.
+- "Una vez al día" cuenta desde cada petición (`[Crate],UpdateCheckLast`), también si falla, para no repetirla en cada arranque del día. Un 404 (sin releases), un límite de GitHub, un error del servidor o la falta de red no avisan de nada.
+- Comparación: solo cuentan los tags `decks-vX.Y.Z`. Un build sin tag (`0.1.0-dev+g…`) va antes que su versión; uno con commits después de un tag (`0.1.0-5-g…`), después.
+- Preferencia "Check for updates" en *Preferences · Crate · This computer* (`[Crate],UpdateCheck`), activada por defecto.
+- **Sin maqueta:** el aviso es el `CrateDialog` compacto, no modal, con "Open the release page" y "Later". Solo abre páginas https de las releases del repositorio; cualquier otra URL de la respuesta se cambia por la página de releases.
+- Las notas de la primera release están en `docs/releases/decks-v0.1.0.md`, con las partes que Diego rellena en G6 marcadas `TODO(G6)`. Los workflows de release crean la release en borrador con ese fichero.
+- `docs/technical/crate-decks.md` del monorepo queda para un PR en el monorepo: aquí no se escribe.
+
 **Gate G6 (Diego):** artefactos, notas, licencia (fuente enlazada, créditos a Mixxx; OFL de Roboto, Bricolage Grotesque y JetBrains Mono; atribución de Solar de los iconos Solar (CC BY 4.0) en About, `CRATE.md` y el paquete), canal de anuncio y skin `CrateDecks` (V2 y V3 completas) como predeterminada.
 
 ---
