@@ -2669,6 +2669,15 @@ install(
     "${CMAKE_CURRENT_SOURCE_DIR}/COPYING"
   DESTINATION "${MIXXX_INSTALL_LICENSEDIR}"
 )
+# Crate Decks: the attribution and licenses of the Solar icons of the
+# CrateDecks skin (CC BY 4.0), in every package (G6)
+install(
+  FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/crate-design/svg/solar/ATTRIBUTION"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/crate-design/svg/solar/LICENSE"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/crate-design/svg/solar/LICENSE-THIRD-PARTY"
+  DESTINATION "${MIXXX_INSTALL_LICENSEDIR}/solar-icons"
+)
 
 # Documentation
 # Crate Decks: Mixxx's manual and keyboard shortcuts are not installed; the
@@ -5901,10 +5910,15 @@ set(CPACK_PACKAGE_VENDOR "Crate")
 # https://www.debian.org/doc/debian-policy/ch-binary.html#the-maintainer-of-a-package
 # Crate Decks: contact of Crate Decks, not of the Mixxx maintainers
 set(CPACK_PACKAGE_CONTACT "Crate <hello@cratemusic.app>")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Digital DJ Application")
+# Crate Decks: Decks' own summary and description (packaging/deb/), like the
+# metainfo's
+set(
+  CPACK_PACKAGE_DESCRIPTION_SUMMARY
+  "DJ software that uses your Crate server as its library"
+)
 set(
   CPACK_PACKAGE_DESCRIPTION_FILE
-  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/CPackPackageDescription.txt"
+  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/deb/description.txt"
 )
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "Mixxx")
 set(CPACK_PACKAGE_EXECUTABLES "mixxx;Mixxx")
@@ -5937,8 +5951,10 @@ set(CPACK_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(CPACK_DEBIAN_PACKAGE_SECTION "sound")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-translations-l10n")
-set(CPACK_DEBIAN_PACKAGE_SUGGESTS "pdf-viewer, pulseaudio-utils")
-set(CPACK_DEBIAN_PACKAGE_REPLACES "mixxx-data")
+# Crate Decks: no Replaces, Conflicts or Provides: the package installs next
+# to Mixxx's packages and shares no file with them (F9.PR1). Decks installs
+# no manual, so it suggests no PDF viewer.
+set(CPACK_DEBIAN_PACKAGE_SUGGESTS "pulseaudio-utils")
 
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "")
 list(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS "fonts-open-sans")
@@ -6013,9 +6029,10 @@ set(
   CPACK_DEBIAN_UPLOAD_PPA_SCRIPT
   "${CMAKE_CURRENT_SOURCE_DIR}/packaging/CPackDebUploadPPA.cmake"
 )
+# Crate Decks: Decks' own debhelper step (packaging/deb/), not Mixxx's
 set(
   CPACK_DEBIAN_INSTALL_SCRIPT
-  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/CPackDebInstall.cmake"
+  "${CMAKE_CURRENT_SOURCE_DIR}/packaging/deb/CPackDebInstall.cmake"
 )
 
 # Use WiX toolset version >= 4.0 for building Windows installers.

@@ -77,6 +77,7 @@ OWN_PATHS = (
     "res/crate.qrc",
     "res/linux/app.cratemusic.decks.desktop",
     "res/linux/app.cratemusic.decks.metainfo.xml",
+    "packaging/deb",
     "tools/crate-design",
     "tools/crate-stems",
 )
