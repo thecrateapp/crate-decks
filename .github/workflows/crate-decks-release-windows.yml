@@ -250,7 +250,8 @@ jobs:
           if ($props.Manufacturer -ne "Crate") { Write-Output "FAIL: Manufacturer is not Crate"; $fail = $true }
           if ($props.UpgradeCode -ne $env:DECKS_UPGRADE_CODE) { Write-Output "FAIL: UpgradeCode is not Decks'"; $fail = $true }
           if ($props.UpgradeCode -eq $env:MIXXX_UPGRADE_CODE) { Write-Output "FAIL: UpgradeCode is Mixxx's"; $fail = $true }
-          if ($props.ProductVersion -notmatch '^0\.[0-9]+\.[0-9]+(\.[0-9]+)?$') { Write-Output "FAIL: ProductVersion is not Decks' (0.y.z)"; $fail = $true }
+          # Numeric (Windows Installer has no prerelease names: 1.0.0-beta is 1.0.0), and never Mixxx's 2.x
+          if ($props.ProductVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' -or $props.ProductVersion -match '^2\.') { Write-Output "FAIL: ProductVersion is not Decks' (numeric, not 2.x)"; $fail = $true }
           # The rows of `columns` in `table`, or $null when the MSI has no such
           # table. MSI SQL needs backticks around names such as Key.
           function Rows($table, $columns) {

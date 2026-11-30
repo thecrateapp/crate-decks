@@ -55,8 +55,13 @@ function(crate_decks_numeric_version version out_var)
   set(patch "${CMAKE_MATCH_3}")
   set(numeric "${major}.${minor}.${patch}")
   set(count "")
-  if(version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+-([0-9]+)-g[0-9a-f]+")
-    set(count "${CMAKE_MATCH_1}")
+  # Commits after a tag, also after a prerelease tag ("1.0.0-beta-5-g<hash>")
+  if(
+    version
+      MATCHES
+      "^[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z][0-9A-Za-z.]*)?-([0-9]+)-g[0-9a-f]+"
+  )
+    set(count "${CMAKE_MATCH_2}")
     string(APPEND numeric ".${count}")
   endif()
   if(major GREATER 255 OR minor GREATER 255 OR patch GREATER 65535)
@@ -72,4 +77,51 @@ function(crate_decks_numeric_version version out_var)
     )
   endif()
   set(${out_var} "${numeric}" PARENT_SCOPE)
+endfunction()
+
+# The version of the .deb for `version` (crate_decks_version()), so that dpkg
+# orders the builds as they come: "~" sorts before the end of a version and
+# "+" after it.
+# - "1.0.0-beta" -> "1.0.0~beta": a prerelease comes before its version;
+# - "-dev+g<hash>" and "-unknown" -> "~dev+g<hash>", "~unknown": a build
+#   before its tag comes before it;
+# - "-5-g<hash>" -> "+r5+g<hash>": commits after a tag come after it;
+# - "-modified" -> "+modified".
+function(crate_decks_debian_version version out_var)
+  if(
+    NOT
+      version
+        MATCHES
+        "^([0-9]+\\.[0-9]+\\.[0-9]+)(-([A-Za-z][0-9A-Za-z.]*))?(.*)$"
+  )
+    message(FATAL_ERROR "Decks version ${version} is not X.Y.Z")
+  endif()
+  set(core "${CMAKE_MATCH_1}")
+  set(pre "${CMAKE_MATCH_3}")
+  set(rest "${CMAKE_MATCH_4}")
+  # "dev+g<hash>" and "unknown" are no prerelease names
+  if(pre STREQUAL "dev" OR pre STREQUAL "unknown")
+    set(rest "-${pre}${rest}")
+    set(pre "")
+  endif()
+  set(debian "${core}")
+  if(pre)
+    string(APPEND debian "~${pre}")
+  endif()
+  if(rest MATCHES "^-([0-9]+)-g([0-9a-f]+)(.*)$")
+    string(APPEND debian "+r${CMAKE_MATCH_1}+g${CMAKE_MATCH_2}")
+    set(rest "${CMAKE_MATCH_3}")
+  elseif(rest MATCHES "^-(dev\\+g[0-9a-f]+|unknown)(.*)$")
+    string(APPEND debian "~${CMAKE_MATCH_1}")
+    set(rest "${CMAKE_MATCH_2}")
+  endif()
+  if(rest STREQUAL "-modified")
+    string(APPEND debian "+modified")
+  elseif(rest)
+    message(
+      FATAL_ERROR
+      "Decks version ${version} has an unknown suffix ${rest}"
+    )
+  endif()
+  set(${out_var} "${debian}" PARENT_SCOPE)
 endfunction()

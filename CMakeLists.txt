@@ -2614,7 +2614,7 @@ if(APPLE)
     )
     string(
       REGEX REPLACE
-      ".*= \"([0-9.]+)\".*"
+      ".*= \"([0-9]+\\.[0-9]+\\.[0-9]+)[^\"]*\".*"
       "\\1"
       CRATE_BUNDLE_VERSION
       "${CRATE_BUNDLE_VERSION}"
@@ -2626,7 +2626,11 @@ if(APPLE)
       OUTPUT_STRIP_TRAILING_WHITESPACE
       ERROR_QUIET
     )
-    if(CRATE_BUNDLE_TAG MATCHES "^decks-v([0-9]+\\.[0-9]+\\.[0-9]+)$")
+    if(
+      CRATE_BUNDLE_TAG
+        MATCHES
+        "^decks-v([0-9]+\\.[0-9]+\\.[0-9]+)(-[A-Za-z][0-9A-Za-z.]*)?$"
+    )
       set(CRATE_BUNDLE_VERSION "${CMAKE_MATCH_1}")
     endif()
     if(NOT CRATE_BUNDLE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")

@@ -20,11 +20,12 @@ namespace crate {
 
 /// Visible name of the application: window title, dialogs, JACK client.
 inline constexpr char kApplicationName[] = "Decks";
-/// Product version of Decks. Builds show it with the commit until there
-/// is a decks-vX.Y.Z tag (buildVersion()). It is not VersionStore::version(),
-/// the version of the inherited code, which Upgrade stores in the settings
-/// file as the version of the settings.
-inline constexpr char kApplicationVersion[] = "0.1.0";
+/// Product version of Decks: the version of the next release, which may be
+/// a prerelease ("1.0.0-beta", the first release: Diego, 2026-11-30). Builds
+/// show it with the commit until there is a decks-v tag (buildVersion()). It is
+/// not VersionStore::version(), the version of the inherited code, which
+/// Upgrade stores in the settings file as the version of the settings.
+inline constexpr char kApplicationVersion[] = "1.0.0-beta";
 inline constexpr char kOrganizationName[] = "Crate";
 /// Folder of the application in the per-user folders that Qt names after
 /// the organization and the application (QStandardPaths' application
@@ -72,10 +73,11 @@ QUrl sourceCodeUrl(const QString& gitDescribe);
 /// Version of the build described by `git describe`
 /// (VersionStore::gitDescribe()), shown by About and --version.
 /// GitInfo.cmake only describes the build with decks-vX.Y.Z tags, so it is:
-/// - from a tag, the version of the tag: "0.1.0", or "0.1.0-5-g<hash>" for
-///   five commits after it;
-/// - without one, the product version and the commit: "0.1.0-dev+g<hash>";
-/// - if unknown, "0.1.0-unknown".
+/// - from a tag, the version of the tag: "1.0.0-beta", or
+///   "1.0.0-beta-5-g<hash>" for five commits after it;
+/// - without one, the product version and the commit:
+///   "1.0.0-beta-dev+g<hash>";
+/// - if unknown, "1.0.0-beta-unknown".
 /// "-modified" marks a modified work tree. packaging/CPackConfig.cmake
 /// computes the same version for the package file names.
 QString buildVersion(const QString& gitDescribe);
