@@ -1,0 +1,454 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow
+
+# Windows package of Decks (F9.PR3): an unsigned x64 MSI built with WiX by
+# CPack, installed and started on a clean runner next to an installed Mixxx.
+#
+# - On pull requests that touch the Windows packaging, and by hand: the MSI is
+#   a workflow artifact only.
+# - On a decks-vX.Y.Z tag: the same, and the MSI is attached to the GitHub
+#   release of the tag (a draft if it does not exist yet; publishing it is
+#   Diego's, gate G6). Only that job can write, and only for a tag.
+#
+# The build follows the Windows x64 entry of Mixxx's build.yml, with Mixxx's
+# prebuilt vcpkg environment (tools/windows_buildenv.bat).
+
+name: Decks Windows package
+
+on:
+  push:
+    tags:
+      - "decks-v*"
+  pull_request:
+    paths:
+      - ".github/workflows/crate-decks-release-windows.yml"
+      - "cmake/modules/CrateDecksVersion.cmake"
+      - "cmake/scripts/cratedecksversioninfo.cmake"
+      - "packaging/CPackConfig.cmake"
+      - "packaging/wix/**"
+      - "res/images/icons/app.cratemusic.decks.ico"
+      - "src/crate/appidentity.*"
+      - "src/crate/decks.rc*"
+      - "src/util/cmdlineargs.cpp"
+      - "tools/windows_buildenv.bat"
+  workflow_dispatch:
+
+permissions:
+  contents: read #  to fetch code (actions/checkout)
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The upgrade code of Decks (CPACK_WIX_UPGRADE_GUID in CMakeLists.txt) and
+  # Mixxx's, which no Decks installer may carry
+  DECKS_UPGRADE_CODE: "{77AD9D1D-F398-48E0-ADC2-9E337DE76B1C}"
+  MIXXX_UPGRADE_CODE: "{921DC99C-4DCF-478D-B950-50685CB9E6BE}"
+
+jobs:
+  build:
+    name: Build the MSI (Windows x64)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 240
+    env:
+      BUILDENV_BASEPATH: C:\buildenv
+      # tools/windows_buildenv.bat: the release flavour of the dependencies
+      BUILDENV_RELEASE: "TRUE"
+    outputs:
+      msi: ${{ steps.msi.outputs.name }}
+    steps:
+      - name: "Check out repository"
+        uses: actions/checkout@v7
+        with:
+          # This is necessary for making `git describe` work.
+          fetch-depth: 0
+
+      - name: "Ensure that all tags are fetched"
+        run: git fetch origin --force --tags
+
+      - name: "Set up cmake"
+        uses: jwlawson/actions-setup-cmake@v2.2
+        with:
+          # WiX Toolset >= 4 needs CMake >= 3.30 (CPACK_WIX_VERSION)
+          cmake-version: "3.30.x"
+
+      - name: "Set up MSVC Developer Command Prompt"
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: "Set up build environment"
+        # Only sets variables (BUILDENV_URL, MIXXX_VCPKG_ROOT, ...): CMake
+        # downloads the environment. With the cmd shell the ERRORLEVEL is
+        # checked.
+        shell: cmd
+        run: tools\windows_buildenv.bat setup
+
+      - name: "Name the build environment"
+        # From BUILDENV_URL: the name that `windows_buildenv.bat name` writes
+        # ends in a space
+        run: |
+          $name = [IO.Path]::GetFileNameWithoutExtension($env:BUILDENV_URL)
+          Write-Output "Build environment: $name"
+          "BUILDENV_ZIP=$env:BUILDENV_BASEPATH\$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "BUILDENV_CACHE_KEY=windows-buildenv-$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Directory -Force $env:BUILDENV_BASEPATH | Out-Null
+
+      - name: "Restore the build environment"
+        # Mixxx's prebuilt dependencies (vcpkg): the zip is cached by its
+        # name, which changes with its content. CMake checks its SHA-256 and
+        # unpacks it.
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.BUILDENV_ZIP }}
+          key: ${{ env.BUILDENV_CACHE_KEY }}
+
+      - name: "Configure"
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DBUILD_TESTING=OFF
+          -DWARNINGS_FATAL=OFF
+          -DDEBUG_ASSERTIONS_FATAL=OFF
+          -DBATTERY=ON
+          -DBROADCAST=ON
+          -DBULK=ON
+          -DHID=ON
+          -DHSS1394=ON
+          -DKEYFINDER=ON
+          -DLILV=ON
+          -DLOCALECOMPARE=ON
+          -DMAD=ON
+          -DMEDIAFOUNDATION=ON
+          -DMODPLUG=ON
+          -DOPUS=ON
+          -DQT6=ON
+          -DQML=ON
+          -DQTKEYCHAIN=ON
+          -DVINYLCONTROL=ON
+          -DWAVPACK=ON
+          -DCRATE=ON
+          -DVCPKG_TARGET_TRIPLET=x64-windows-release
+          -L
+        env:
+          CC: cl
+          CXX: cl
+
+      - name: "Set up MSVC problem matcher"
+        uses: ammaraskar/msvc-problem-matcher@0.3.0
+
+      - name: "Build"
+        # Ninja uses all cores; -k 0 reports every failing file at once
+        run: cmake --build build --config RelWithDebInfo -- -k 0
+        env:
+          CC: cl
+          CXX: cl
+
+      - name: "Install WiX Toolset"
+        run: |
+          dotnet.exe tool install --global wix --version 6.0.2
+          wix extension add --global WixToolset.UI.wixext/6.0.2
+
+      - name: "Package"
+        id: package
+        working-directory: build
+        run: cpack -G WIX -V
+
+      - name: "Upload the WiX log"
+        if: always() && steps.package.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: wix-log
+          path: build/_CPack_Packages/win64/WIX/wix.log
+
+      - name: "Name the MSI"
+        id: msi
+        shell: bash
+        run: |
+          MSI=$(basename "$(ls build/*.msi | head -1)")
+          echo "MSI: ${MSI}"
+          if [[ "${MSI}" != crate-decks-*.msi ]]; then
+            echo "FAIL: the MSI is not named after Decks"
+            exit 1
+          fi
+          echo "name=${MSI}" >> "$GITHUB_OUTPUT"
+
+      - name: "Upload the MSI"
+        # A build for testing, kept as a workflow artifact only.
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/${{ steps.msi.outputs.name }}
+          if-no-files-found: error
+          # With archive=false the MSI is uploaded as-is and the artifact
+          # name becomes the file name.
+          archive: "false"
+          retention-days: 14
+
+  install:
+    # A fresh runner: nothing of the build is on it, so a missing DLL or
+    # plugin in the MSI shows here. Mixxx is installed first, with settings
+    # of its own, to prove that Decks never touches either.
+    name: Install and start (Windows x64)
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      MSI: ${{ needs.build.outputs.msi }}
+      DECKS_DIR: C:\Program Files\Crate\Decks
+      MIXXX_MSI_URL: https://downloads.mixxx.org/releases/2.5.6/mixxx-2.5.6-win64.msi
+      MIXXX_MSI_SHA256: 0d1f01a1f5c2e4d4180cd462e60365d0230b405808e7bd2b6625b62a53a29c72
+    steps:
+      - name: "Check out repository"
+        # For tools/crate-brand/check_install.py
+        uses: actions/checkout@v7
+
+      - name: "Download the MSI"
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.MSI }}
+          path: msi
+
+      - name: "Read the MSI"
+        # Its identity, from its Property table, and no file association:
+        # the Extension, ProgId and Verb tables are empty or absent.
+        run: |
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $msiPath = (Resolve-Path "msi\$env:MSI").Path
+          $db = $installer.GetType().InvokeMember("OpenDatabase", "InvokeMethod", $null, $installer, @($msiPath, 0))
+          function Query($sql) {
+            $view = $db.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $db, @($sql))
+            $view.GetType().InvokeMember("Execute", "InvokeMethod", $null, $view, $null) | Out-Null
+            $rows = @()
+            while ($true) {
+              $record = $view.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $view, $null)
+              if ($null -eq $record) { break }
+              $count = $record.GetType().InvokeMember("FieldCount", "GetProperty", $null, $record, $null)
+              $fields = @()
+              for ($i = 1; $i -le $count; $i++) {
+                $fields += $record.GetType().InvokeMember("StringData", "GetProperty", $null, $record, @($i))
+              }
+              $rows += ,$fields
+            }
+            $view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null) | Out-Null
+            return ,$rows
+          }
+          function Property($name) {
+            $rows = Query "SELECT Value FROM Property WHERE Property = '$name'"
+            if ($rows.Count -eq 0) { return $null }
+            return $rows[0][0]
+          }
+          $props = @{}
+          foreach ($name in "ProductName", "Manufacturer", "ProductVersion", "UpgradeCode", "ProductCode", "ARPHELPLINK", "ARPURLINFOABOUT") {
+            $props[$name] = Property $name
+            Write-Output "${name}: $($props[$name])"
+          }
+          $fail = $false
+          if ($props.ProductName -ne "Decks") { Write-Output "FAIL: ProductName is not Decks"; $fail = $true }
+          if ($props.Manufacturer -ne "Crate") { Write-Output "FAIL: Manufacturer is not Crate"; $fail = $true }
+          if ($props.UpgradeCode -ne $env:DECKS_UPGRADE_CODE) { Write-Output "FAIL: UpgradeCode is not Decks'"; $fail = $true }
+          if ($props.UpgradeCode -eq $env:MIXXX_UPGRADE_CODE) { Write-Output "FAIL: UpgradeCode is Mixxx's"; $fail = $true }
+          if ($props.ProductVersion -notmatch '^0\.[0-9]+\.[0-9]+(\.[0-9]+)?$') { Write-Output "FAIL: ProductVersion is not Decks' (0.y.z)"; $fail = $true }
+          $tables = (Query "SELECT Name FROM _Tables") | ForEach-Object { $_[0] }
+          foreach ($table in "Extension", "ProgId", "Verb", "MIME") {
+            if ($tables -contains $table) {
+              $rows = Query "SELECT * FROM $table"
+              if ($rows.Count -gt 0) { Write-Output "FAIL: the MSI has $($rows.Count) rows in $table (file associations)"; $fail = $true }
+            }
+          }
+          if ($tables -contains "Registry") {
+            $rows = Query "SELECT Key FROM Registry"
+            foreach ($row in $rows) {
+              if ($row[0] -match '(?i)^Software\\Classes|^\.') { Write-Output "FAIL: the MSI registers a class: $($row[0])"; $fail = $true }
+            }
+          }
+          if ($tables -contains "Shortcut") {
+            $shortcuts = Query "SELECT Name FROM Shortcut"
+            Write-Output "Shortcuts: $(($shortcuts | ForEach-Object { $_[0] }) -join ', ')"
+          }
+          if ($fail) { exit 1 }
+          "DECKS_PRODUCT_CODE=$($props.ProductCode)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "MSI OK"
+
+      - name: "Install Mixxx and give it settings"
+        run: |
+          Invoke-WebRequest -Uri $env:MIXXX_MSI_URL -OutFile mixxx.msi
+          $hash = (Get-FileHash mixxx.msi -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:MIXXX_MSI_SHA256) { Write-Output "FAIL: Mixxx MSI checksum $hash"; exit 1 }
+          $p = Start-Process msiexec.exe -ArgumentList "/i", "mixxx.msi", "/qn", "/norestart", "/l*v", "mixxx-install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Output "FAIL: Mixxx install exit code $($p.ExitCode)"; exit 1 }
+          $mixxxExe = Get-ChildItem "C:\Program Files\Mixxx" -Filter mixxx.exe -Recurse | Select-Object -First 1
+          if (-not $mixxxExe) { Write-Output "FAIL: Mixxx is not installed"; exit 1 }
+          Write-Output "Mixxx: $($mixxxExe.FullName)"
+          "MIXXX_EXE=$($mixxxExe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # The settings folder of Mixxx on Windows, with a settings file and
+          # a database that Decks must never read, move or change
+          $settings = Join-Path $env:LOCALAPPDATA "Mixxx"
+          New-Item -ItemType Directory -Force $settings | Out-Null
+          "[Config]`r`nVersion 2.5.6`r`n" | Out-File (Join-Path $settings "mixxx.cfg") -Encoding ascii
+          "not a database" | Out-File (Join-Path $settings "mixxxdb.sqlite") -Encoding ascii
+          Get-ChildItem $settings -Recurse -File | Get-FileHash | ForEach-Object { "$($_.Path) $($_.Hash)" } | Out-File mixxx-settings-before.txt
+          Get-Content mixxx-settings-before.txt
+
+      - name: "Install Decks"
+        run: |
+          $p = Start-Process msiexec.exe -ArgumentList "/i", "msi\$env:MSI", "/qn", "/norestart", "/l*v", "decks-install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Write-Output "FAIL: Decks install exit code $($p.ExitCode)"
+            Get-Content decks-install.log -Tail 80
+            exit 1
+          }
+          Write-Output "Decks installed"
+
+      - name: "Check the installation"
+        # Decks' folder, names, shortcuts and Installed apps entry, nothing
+        # installed that names Mixxx (plan BR2), and Mixxx still installed
+        run: |
+          $fail = $false
+          $exe = Join-Path $env:DECKS_DIR "crate-decks.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Output "FAIL: $exe is missing"
+            Get-ChildItem "C:\Program Files" | Format-Table Name
+            exit 1
+          }
+          $info = (Get-Item $exe).VersionInfo
+          Write-Output "ProductName=$($info.ProductName) CompanyName=$($info.CompanyName) FileDescription=$($info.FileDescription) ProductVersion=$($info.ProductVersion) FileVersion=$($info.FileVersion)"
+          if ($info.ProductName -ne "Decks" -or $info.CompanyName -ne "Crate" -or $info.FileDescription -ne "Decks") { Write-Output "FAIL: crate-decks.exe does not describe itself as Decks by Crate"; $fail = $true }
+          if ("$($info.ProductName) $($info.CompanyName) $($info.FileDescription)" -match '(?i)mixxx') { Write-Output "FAIL: the version information names Mixxx"; $fail = $true }
+          python tools/crate-brand/check_install.py $env:DECKS_DIR
+          if ($LASTEXITCODE -ne 0) { $fail = $true }
+          $startMenu = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Decks.lnk"
+          if (-not (Test-Path $startMenu)) { Write-Output "FAIL: no Start menu entry $startMenu"; $fail = $true }
+          $desktop = Join-Path $env:PUBLIC "Desktop\Decks.lnk"
+          if (-not (Test-Path $desktop)) { Write-Output "FAIL: no desktop shortcut $desktop"; $fail = $true }
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($link in $startMenu, $desktop) {
+            if (Test-Path $link) {
+              $target = $shell.CreateShortcut($link).TargetPath
+              Write-Output "$link -> $target"
+            }
+          }
+          $uninstall = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" |
+            Get-ItemProperty | Where-Object { $_.DisplayName -match '(?i)decks|mixxx' }
+          $uninstall | Format-Table DisplayName, Publisher, DisplayVersion, InstallLocation -AutoSize | Out-String -Width 200
+          $decks = @($uninstall | Where-Object { $_.DisplayName -eq "Decks" })
+          if ($decks.Count -ne 1 -or $decks[0].Publisher -ne "Crate") { Write-Output "FAIL: Installed apps has no single 'Decks' by Crate"; $fail = $true }
+          if (-not ($uninstall | Where-Object { $_.DisplayName -match '(?i)^mixxx' })) { Write-Output "FAIL: installing Decks removed Mixxx from Installed apps"; $fail = $true }
+          if (-not (Test-Path $env:MIXXX_EXE)) { Write-Output "FAIL: installing Decks removed $env:MIXXX_EXE"; $fail = $true }
+          if ($fail) { exit 1 }
+          Write-Output "INSTALL OK"
+
+      - name: "Smoke test: --version"
+        # The executable starts (no missing DLL) and is Decks. Qt prints
+        # --version to the redirected output instead of a message box.
+        env:
+          QT_COMMAND_LINE_PARSER_NO_GUI_MESSAGE_BOXES: "1"
+        run: |
+          $exe = Join-Path $env:DECKS_DIR "crate-decks.exe"
+          $p = Start-Process $exe -ArgumentList "--version" -RedirectStandardOutput version.txt -RedirectStandardError version-err.txt -PassThru
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; Write-Output "FAIL: --version did not exit"; exit 1 }
+          Get-Content version.txt, version-err.txt
+          $line = Get-Content version.txt | Where-Object { $_ -match '^Decks [0-9]+\.[0-9]+\.[0-9]+' } | Select-Object -First 1
+          if (-not $line) { Write-Output "FAIL: --version did not print the Decks version (exit $($p.ExitCode))"; exit 1 }
+          # The MSI is named after the version that --version prints
+          $version = $line.Substring("Decks ".Length).Trim()
+          if ($env:MSI -ne "crate-decks-$version-amd64.msi") { Write-Output "FAIL: $env:MSI is not named after $version"; exit 1 }
+          Write-Output "VERSION OK: $version"
+
+      - name: "Smoke test: start with the default settings folder"
+        # Start the installed Decks as a user would, without --settingsPath.
+        # Its settings and log must go to its own folder,
+        # %LOCALAPPDATA%\Crate\Crate Decks (crate::kDataFolderName), and
+        # Mixxx's folder must stay as it was.
+        run: |
+          $exe = Join-Path $env:DECKS_DIR "crate-decks.exe"
+          $settings = Join-Path $env:LOCALAPPDATA "Crate\Crate Decks"
+          $log = Join-Path $settings "crate-decks.log"
+          $p = Start-Process $exe -PassThru
+          # Running after 60 s, or exited on its own
+          $exited = $p.WaitForExit(60000)
+          # A screenshot of the desktop, for the PR
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bitmap.Save("decks-first-start.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          } catch {
+            Write-Output "No screenshot: $_"
+          }
+          if (-not $exited) { Stop-Process -Id $p.Id -Force }
+          Write-Output "Settings folder of Decks: $settings"
+          Get-ChildItem $settings -Recurse -ErrorAction SilentlyContinue | Format-Table FullName, Length -AutoSize | Out-String -Width 200
+          $fail = $false
+          if ($exited -and $p.ExitCode -ne 0) { Write-Output "FAIL: Decks exited with $($p.ExitCode)"; $fail = $true }
+          if (-not (Test-Path $log)) {
+            Write-Output "FAIL: no log in $settings"
+            $fail = $true
+          } else {
+            Get-Content $log -Tail 60
+          }
+          Get-ChildItem $env:LOCALAPPDATA -Directory | Format-Table Name | Out-String
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA "Mixxx") -Recurse -File | Get-FileHash | ForEach-Object { "$($_.Path) $($_.Hash)" } | Out-File mixxx-settings-after.txt
+          if (Compare-Object (Get-Content mixxx-settings-before.txt) (Get-Content mixxx-settings-after.txt)) {
+            Write-Output "FAIL: Mixxx's settings folder changed"
+            Compare-Object (Get-Content mixxx-settings-before.txt) (Get-Content mixxx-settings-after.txt)
+            $fail = $true
+          }
+          if ($fail) { exit 1 }
+          Write-Output "START OK"
+
+      - name: "Uninstall Decks"
+        # Removes Decks and only Decks: Mixxx stays installed
+        run: |
+          $p = Start-Process msiexec.exe -ArgumentList "/x", $env:DECKS_PRODUCT_CODE, "/qn", "/norestart", "/l*v", "decks-uninstall.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Output "FAIL: uninstall exit code $($p.ExitCode)"; exit 1 }
+          $fail = $false
+          if (Test-Path (Join-Path $env:DECKS_DIR "crate-decks.exe")) { Write-Output "FAIL: crate-decks.exe is still installed"; $fail = $true }
+          if (-not (Test-Path $env:MIXXX_EXE)) { Write-Output "FAIL: uninstalling Decks removed Mixxx"; $fail = $true }
+          if ($fail) { exit 1 }
+          Write-Output "UNINSTALL OK"
+
+      - name: "Upload the logs and the screenshot"
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-install-logs
+          path: |
+            decks-install.log
+            decks-uninstall.log
+            decks-first-start.png
+            version.txt
+            version-err.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    # Only for a decks-vX.Y.Z tag, which only Diego creates: attaches the
+    # tested MSI to the tag's release, creating it as a draft if needed.
+    name: Attach the MSI to the release
+    if: startsWith(github.ref, 'refs/tags/decks-v')
+    needs:
+      - build
+      - install
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to create a draft release and upload the MSI
+    env:
+      MSI: ${{ needs.build.outputs.msi }}
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: "Download the MSI"
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.MSI }}
+          path: msi
+
+      - name: "Upload to the release"
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            # Another platform's workflow may create it at the same time
+            gh release create "$TAG" --draft --verify-tag --title "Decks ${TAG#decks-v}" --notes "" ||
+              gh release view "$TAG" >/dev/null
+          fi
+          gh release upload "$TAG" "msi/$MSI" --clobber
