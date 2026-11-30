@@ -8,6 +8,7 @@
 #include "moc_transitionplanviewmodel.cpp"
 #include "track/cue.h"
 #include "track/track.h"
+#include "util/fpclassify.h"
 
 namespace crate::widgets {
 
@@ -86,7 +87,7 @@ double firstPast(double low, double high, Predicate isPast) {
 } // namespace
 
 std::optional<double> beatIndexAt(const mixxx::BeatsPointer& pBeats, double trackMs) {
-    if (!hasGrid(pBeats) || !std::isfinite(trackMs)) {
+    if (!hasGrid(pBeats) || !util_isfinite(trackMs)) {
         return std::nullopt;
     }
     const mixxx::audio::FramePos position = frameAt(pBeats, trackMs);
@@ -601,7 +602,7 @@ QString TransitionPlanViewModel::gainLabel(Side side) const {
     }
     const double gainDb = std::min(
             0.0, side == Side::Outgoing ? m_plan->outgoingGainDb : m_plan->incomingGainDb);
-    if (!std::isfinite(gainDb) || gainDb > -kNoGainDb) {
+    if (!util_isfinite(gainDb) || gainDb > -kNoGainDb) {
         return {};
     }
     return QStringLiteral("%1 %2%3 dB")

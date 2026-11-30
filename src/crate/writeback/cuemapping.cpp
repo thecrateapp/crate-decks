@@ -11,6 +11,7 @@
 #include "track/track.h"
 #include "util/color/predefinedcolorpalettes.h"
 #include "util/color/rgbcolor.h"
+#include "util/fpclassify.h"
 #include "util/logger.h"
 
 namespace crate::writeback {
@@ -54,7 +55,7 @@ std::optional<double> roundedMs(const std::optional<double>& ms) {
 }
 
 bool inRange(const std::optional<double>& ms) {
-    return !ms || (std::isfinite(*ms) && *ms >= 0.0 && *ms <= kSyncedCueMaxMs);
+    return !ms || (util_isfinite(*ms) && *ms >= 0.0 && *ms <= kSyncedCueMaxMs);
 }
 
 /// The server's rules for each type (S7, "Cue rules").

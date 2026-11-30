@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "moc_levelring.cpp"
+#include "util/fpclassify.h"
 
 namespace crate::widgets {
 
@@ -16,7 +17,7 @@ LevelRing::LevelRing(const InstrumentStyle& style, QWidget* pParent)
 }
 
 void LevelRing::setValue(double value) {
-    const double clamped = std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0;
+    const double clamped = util_isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.0;
     if (clamped == m_value) {
         return;
     }

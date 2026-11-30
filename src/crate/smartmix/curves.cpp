@@ -4,13 +4,15 @@
 #include <cmath>
 #include <numbers>
 
+#include "util/fpclassify.h"
+
 namespace crate::curves {
 
 namespace {
 
 /// `clampUnit`: Android treats a value that is not finite as the end.
 double clampUnit(double value) {
-    if (!std::isfinite(value)) {
+    if (!util_isfinite(value)) {
         return 1.0;
     }
     return std::clamp(value, 0.0, 1.0);
@@ -63,7 +65,7 @@ double crossfade(double progress, bool djBlendCurve) {
 }
 
 double stagingGain(double gainDb) {
-    if (!std::isfinite(gainDb)) {
+    if (!util_isfinite(gainDb)) {
         return 1.0;
     }
     return gainFromDb(std::min(0.0, gainDb));
@@ -71,8 +73,8 @@ double stagingGain(double gainDb) {
 
 std::optional<double> replayGainDifferenceDb(
         bool replayGainOn, double outgoingReplayGain, double incomingReplayGain) {
-    if (!replayGainOn || !std::isfinite(outgoingReplayGain) ||
-            !std::isfinite(incomingReplayGain) || outgoingReplayGain <= 0.0 ||
+    if (!replayGainOn || !util_isfinite(outgoingReplayGain) ||
+            !util_isfinite(incomingReplayGain) || outgoingReplayGain <= 0.0 ||
             incomingReplayGain <= 0.0) {
         return std::nullopt;
     }
@@ -80,7 +82,7 @@ std::optional<double> replayGainDifferenceDb(
 }
 
 double incomingStagingDb(double planIncomingGainDb, std::optional<double> replayGainDifferenceDb) {
-    if (!std::isfinite(planIncomingGainDb)) {
+    if (!util_isfinite(planIncomingGainDb)) {
         return 0.0;
     }
     return std::min(0.0, planIncomingGainDb - replayGainDifferenceDb.value_or(0.0));
