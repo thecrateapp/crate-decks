@@ -1,11 +1,11 @@
 <!--
-Release notes of decks-v0.1.0: the body of the GitHub release
+Release notes of decks-v1.0.0-beta: the body of the GitHub release
 (.github/workflows/crate-decks-release-*.yml use it as --notes-file /
 body_path). The workflows only create a draft; Diego fills the TODO(G6)
 parts, removes this comment and publishes the release at gate G6.
 -->
 
-# Decks 0.1.0
+# Decks 1.0.0-beta
 
 Decks is desktop DJ software that uses your [Crate](https://cratemusic.app) server as its library and its brain.
 This is its first release.
@@ -16,13 +16,13 @@ TODO(G6): two or three sentences on what this release does and does not do yet (
 
 | System | File | Notes |
 | --- | --- | --- |
-| Linux, any distribution (x86_64) | `crate-decks-0.1.0-x86_64.AppImage` | Make it executable and run it |
-| Ubuntu 24.04 and Debian-based (amd64) | `crate-decks-0.1.0-x86_64.deb` | `sudo apt install ./crate-decks-0.1.0-x86_64.deb` |
-| macOS 11 or later, Apple silicon | `crate-decks-0.1.0-arm64.dmg` | Drag Decks to Applications; ad-hoc signed: see below |
-| macOS 11 or later, Intel | `crate-decks-0.1.0-x86_64.dmg` | Drag Decks to Applications; ad-hoc signed: see below |
-| Windows | TODO(G6): the MSI of F9.PR3 | Unsigned: see below |
+| Linux, any distribution (x86_64) | `crate-decks-1.0.0-beta-x86_64.AppImage` | Make it executable and run it |
+| Ubuntu 24.04 and Debian-based (amd64) | `crate-decks-1.0.0-beta-x86_64.deb` | `sudo apt install ./crate-decks-1.0.0-beta-x86_64.deb` |
+| macOS 11 or later, Apple silicon | `crate-decks-1.0.0-beta-arm64.dmg` | Drag Decks to Applications; ad-hoc signed: see below |
+| macOS 11 or later, Intel | `crate-decks-1.0.0-beta-x86_64.dmg` | Drag Decks to Applications; ad-hoc signed: see below |
+| Windows 10 or later (x64) | `crate-decks-1.0.0-beta-amd64.msi` | Run it; unsigned: see below |
 
-The checksums are in `SHA256SUMS-linux.txt` and `SHA256SUMS-macos.txt` (TODO(G6): and the Windows ones).
+The checksums are in `SHA256SUMS-linux.txt`, `SHA256SUMS-macos.txt` and `SHA256SUMS-windows.txt`.
 
 ### First start on macOS
 
@@ -35,7 +35,9 @@ Its settings, library and log are in `~/Library/Containers/app.cratemusic.decks/
 
 ### First start on Windows
 
-TODO(G6): the SmartScreen steps documented by F9.PR3.
+The installer is not signed, so Windows warns when you open it ("Windows protected your PC").
+Click **More info**, then **Run anyway**. If your browser marks the file as downloaded from the Internet, you can also clear that in **Properties → Unblock**.
+Decks keeps its settings, library and log in `%LOCALAPPDATA%\Crate\Crate Decks`, apart from any Mixxx installation.
 
 ## Next to Mixxx
 
@@ -46,7 +48,7 @@ On macOS, `Decks.app` has its own bundle id (`app.cratemusic.decks`) and keeps i
 
 ## Requirements
 
-- A Crate server, 3.2.0 or later, to connect. TODO(G6): the release that brings the library to the sidebar (`library_cursor`).
+- A Crate server: 3.4.0 or later for the library in the sidebar, Smart Mix and the analysis; 3.5.0 or later for cues and corrections synced with Crate. 3.2.0 is enough to sign in and search.
 - Linux: a desktop with OpenGL; the AppImage needs PipeWire's library (`libpipewire-0.3`), which every current desktop has.
 
 ## Updates
@@ -57,6 +59,6 @@ Turn it off in *Preferences → Crate → This computer → Check for updates*.
 
 ## License and credits
 
-Decks is free software under the GPL, version 2 or later; its source code is at <https://github.com/thecrateapp/crate-decks>, tag `decks-v0.1.0`.
+Decks is free software under the GPL, version 2 or later; its source code is at <https://github.com/thecrateapp/crate-decks>, tag `decks-v1.0.0-beta`.
 It is based on Mixxx, made by the Mixxx Development Team, whose credits are in *About*.
 It ships the Roboto, Bricolage Grotesque and JetBrains Mono fonts (SIL Open Font License 1.1) and the Solar Icons Set by 480 Design (CC BY 4.0).
