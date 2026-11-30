@@ -6,6 +6,7 @@
 #include <QStyle>
 #include <QTextCodec>
 #include <QThread>
+#include <QTimer>
 #include <QtDebug>
 #include <QtGlobal>
 #include <cstdio>
@@ -17,9 +18,8 @@
 #include "coreservices.h"
 #include "crate/appidentity.h"
 #include "crate/brand/brandtranslator.h"
+#include "crate/smoketest.h"
 #ifdef __CRATE__
-#include <QTimer>
-
 #include "crate/crateservers.h"
 #include "crate/system/gpus.h"
 #include "crate/ui/cratefirstrun.h"
@@ -70,6 +70,13 @@ constexpr int kPixmapCacheLimitAt100PercentZoom = 32 * 1024; // 32 MByte
 int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
     CmdlineArgs::Instance().parseForUserFeedback();
 
+    // Crate Decks: --smoke-test closes every dialog from the start to the
+    // shutdown: nobody would click them
+    crate::smoke::DialogDismisser smokeDialogDismisser;
+    if (args.getSmokeTest()) {
+        pApp->installEventFilter(&smokeDialogDismisser);
+    }
+
     int exitCode;
     auto pCoreServices = std::make_shared<mixxx::CoreServices>(args, pApp);
 #ifdef MIXXX_USE_QML
@@ -115,6 +122,19 @@ int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
                 &mainWindow,
                 &MixxxMainWindow::initializationProgressUpdate);
 
+        // Crate Decks: --smoke-test runs for a moment once the window is
+        // initialized, then shuts down through the usual window close
+        if (args.getSmokeTest()) {
+            QObject::connect(&mainWindow,
+                    &MixxxMainWindow::initialized,
+                    &mainWindow,
+                    [&mainWindow] {
+                        QTimer::singleShot(crate::smoke::kRunTime,
+                                &mainWindow,
+                                &QWidget::close);
+                    });
+        }
+
         // The size of cached pixmaps increases with the square of devicePixelRatio
         // (this covers both, operating system scaling and Mixxx preferences scaling)
         QPixmapCache::setCacheLimit(static_cast<int>(kPixmapCacheLimitAt100PercentZoom *
@@ -148,12 +168,14 @@ int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
             // Crate Decks: once, the first start over the main window:
             // connect a Crate server, the sound output and, optionally,
             // local music folders, instead of Mixxx's first-run dialogs.
-            QTimer::singleShot(0, &mainWindow, [&mainWindow, pCoreServices] {
-                crate::offerFirstRun(pCoreServices->getSettings(),
-                        crate::CrateServers::instance(),
-                        crate::firstRunServices(pCoreServices.get()),
-                        &mainWindow);
-            });
+            if (!args.getSmokeTest()) {
+                QTimer::singleShot(0, &mainWindow, [&mainWindow, pCoreServices] {
+                    crate::offerFirstRun(pCoreServices->getSettings(),
+                            crate::CrateServers::instance(),
+                            crate::firstRunServices(pCoreServices.get()),
+                            &mainWindow);
+                });
+            }
 #endif
 
             qDebug() << "Running Mixxx";
@@ -251,6 +273,14 @@ int main(int argc, char * argv[]) {
     if (!args.parse(argc, argv)) {
         return kParseCmdlineArgsErrorExitCode;
     }
+    // Crate Decks: --smoke-test never touches the default settings folder
+    if (args.getSmokeTest()) {
+        const QString error = crate::smoke::argumentsError(args.getSettingsPathSet());
+        if (!error.isEmpty()) {
+            fprintf(stderr, "%s\n", qUtf8Printable(error));
+            return kParseCmdlineArgsErrorExitCode;
+        }
+    }
 
     // Set a unique thread object name
     //
@@ -343,6 +373,9 @@ int main(int argc, char * argv[]) {
     int exitCode = runMixxx(&app, args);
 
     qDebug() << "Mixxx shutdown complete with code" << exitCode;
+    if (args.getSmokeTest()) {
+        exitCode = crate::smoke::result(args.getSettingsPath(), exitCode);
+    }
 
     mixxx::Logging::shutdown();
 

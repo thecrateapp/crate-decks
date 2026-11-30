@@ -1,11 +1,12 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow
 
-# Linux build of Crate Decks: build and tests on Ubuntu 24.04, and a
-# development AppImage uploaded as a workflow artifact (never as a release).
-# develop.yml calls it for pushes and pull requests; it can also be started
-# by hand. The steps follow the Ubuntu 24.04 and AppImage entries of Mixxx's
-# build.yml, which this workflow replaces until packaging for other
-# platforms (F9).
+# Linux build of Decks: build, tests and the .deb on Ubuntu 24.04, and the
+# AppImage on Ubuntu 22.04, uploaded as workflow artifacts. develop.yml calls
+# it for pushes and pull requests, and crate-decks-release-linux.yml for the
+# decks-vX.Y.Z tags, which attaches the packages to a draft release; it can
+# also be started by hand. Both packages are started with --smoke-test, and
+# the .deb is installed next to Ubuntu's mixxx package (F9.PR1). The steps
+# follow the Ubuntu 24.04 and AppImage entries of Mixxx's build.yml.
 
 name: Crate Decks build
 
@@ -65,6 +66,9 @@ jobs:
               -DINSTALL_USER_UDEV_RULES=OFF
             compiler_cache_id: qt6
             run_tests: true
+            # The release .deb (F9.PR1): packaging/deb/ installs the udev
+            # rule, so the build does not (INSTALL_USER_UDEV_RULES=OFF)
+            cpack_generator: DEB
           # The AppImage is built on Ubuntu 22.04 (glibc 2.35) like Mixxx's,
           # so that it runs on as many distributions as possible; its
           # dependencies come from Mixxx's prebuilt vcpkg environment. The
@@ -225,7 +229,8 @@ jobs:
         run: cpack -G ${{ matrix.cpack_generator }} -V
 
       - name: "Upload AppImage"
-        # A development build for testing, kept as a workflow artifact only.
+        # A workflow artifact only: crate-decks-release-linux.yml attaches
+        # it to the draft release of a decks-vX.Y.Z tag.
         if: matrix.cpack_generator == 'AppImage'
         uses: actions/upload-artifact@v7
         with:
@@ -233,6 +238,16 @@ jobs:
           if-no-files-found: error
           # With archive=false the AppImage is uploaded as-is and the
           # artifact name becomes the file name.
+          archive: "false"
+          retention-days: 14
+
+      - name: "Upload .deb"
+        # A workflow artifact only, like the AppImage
+        if: matrix.cpack_generator == 'DEB'
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/*.deb
+          if-no-files-found: error
           archive: "false"
           retention-days: 14
 
@@ -295,3 +310,94 @@ jobs:
             fi
           fi
           echo "VERSION OK"
+
+      - name: "Smoke test the AppImage with --smoke-test"
+        # A whole start of the packaged application on a new settings
+        # folder: resources, database, skin and shutdown
+        # (src/crate/smoketest.h). The AppImage prints the result and exits
+        # with 0 only if the folder holds the settings, the database and the
+        # log; check them here too.
+        if: matrix.cpack_generator == 'AppImage'
+        run: |
+          APPIMAGE=$(ls build/*.AppImage | head -1)
+          SETTINGS=$(mktemp -d)
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 300 "${APPIMAGE}" --smoke-test --settingsPath "${SETTINGS}"
+          ls -la "${SETTINGS}"
+          for file in crate-decks.cfg crate-decks.sqlite crate-decks.log; do
+            test -s "${SETTINGS}/${file}" || { echo "FAIL: ${file} missing"; exit 1; }
+          done
+          echo "SMOKE TEST OK"
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: "Check the .deb"
+        # It must install next to Ubuntu's and Debian's mixxx and mixxx-data
+        # (F9.PR1): no relation to them, and no installed path named after
+        # Mixxx (tools/crate-brand/check_install.py, as for the installed
+        # tree). It is named after the version it carries, like the AppImage.
+        if: matrix.cpack_generator == 'DEB'
+        run: |
+          DEB=$(ls build/*.deb | head -1)
+          dpkg-deb --info "${DEB}"
+          for field in Replaces Conflicts Breaks Provides; do
+            value=$(dpkg-deb --field "${DEB}" "${field}")
+            if [ -n "${value}" ]; then
+              echo "FAIL: ${field}: ${value}"
+              exit 1
+            fi
+          done
+          test "$(dpkg-deb --field "${DEB}" Package)" = crate-decks
+          dpkg-deb --contents "${DEB}"
+          dpkg-deb --extract "${DEB}" "$RUNNER_TEMP/deb"
+          python3 tools/crate-brand/check_install.py "$RUNNER_TEMP/deb"
+          echo "DEB OK"
+
+      - name: "Install the .deb next to Mixxx"
+        # Ubuntu's mixxx first, then Decks: dpkg refuses a package that
+        # overwrites a file of another one. Then check that the two share no
+        # file at all, directories apart.
+        if: matrix.cpack_generator == 'DEB'
+        run: |
+          sudo apt-get install -y --no-install-recommends mixxx
+          sudo apt-get install -y --no-install-recommends "./$(ls build/*.deb | head -1)"
+          dpkg-query -L mixxx mixxx-data | sort -u >"$RUNNER_TEMP/mixxx.files"
+          dpkg-query -L crate-decks | sort -u >"$RUNNER_TEMP/decks.files"
+          shared=$(comm -12 "$RUNNER_TEMP/mixxx.files" "$RUNNER_TEMP/decks.files" |
+            while read -r path; do [ -d "${path}" ] || echo "${path}"; done)
+          if [ -n "${shared}" ]; then
+            echo "FAIL: files of both Mixxx and Decks:"
+            echo "${shared}"
+            exit 1
+          fi
+          echo "Installed by Decks outside /usr/share/crate-decks:"
+          grep -v '^/usr/share/crate-decks/' "$RUNNER_TEMP/decks.files"
+          echo "SIDE BY SIDE OK"
+
+      - name: "Smoke test the installed .deb"
+        # Decks starts as Decks, with the version that names the .deb,
+        # passes the whole smoke start and leaves the home folder alone;
+        # Mixxx still starts from the same system.
+        if: matrix.cpack_generator == 'DEB'
+        run: |
+          timeout 60 crate-decks --version | tee "$RUNNER_TEMP/decks-version.log"
+          VERSION=$(sed -n 's/^Decks //p' "$RUNNER_TEMP/decks-version.log" | head -1)
+          DEB=$(basename "$(ls build/*.deb | head -1)")
+          if [ -z "${VERSION}" ] || [ "${DEB}" != "crate-decks-${VERSION}-x86_64.deb" ]; then
+            echo "FAIL: ${DEB} is not named after the version Decks prints (${VERSION})"
+            exit 1
+          fi
+          SETTINGS=$(mktemp -d)
+          timeout 300 crate-decks --smoke-test --settingsPath "${SETTINGS}"
+          ls -la "${SETTINGS}"
+          for file in crate-decks.cfg crate-decks.sqlite crate-decks.log; do
+            test -s "${SETTINGS}/${file}" || { echo "FAIL: ${file} missing"; exit 1; }
+          done
+          if [ -e "${HOME}/.mixxx" ] || [ -e "${HOME}/.cratedecks" ]; then
+            echo "FAIL: Decks created a settings folder in ${HOME}"
+            exit 1
+          fi
+          timeout 60 mixxx --version | tee "$RUNNER_TEMP/mixxx-version.log"
+          grep -q "Mixxx" "$RUNNER_TEMP/mixxx-version.log"
+          echo "SMOKE TEST OK"
+        env:
+          QT_QPA_PLATFORM: offscreen

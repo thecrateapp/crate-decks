@@ -1,0 +1,15 @@
+Source: crate-decks
+Section: @CPACK_DEBIAN_PACKAGE_SECTION@
+Priority: @CPACK_DEBIAN_PACKAGE_PRIORITY@
+Maintainer: @CPACK_PACKAGE_CONTACT@
+Build-Depends: debhelper-compat (= 13)
+Rules-Requires-Root: no
+Standards-Version: 4.6.2
+Homepage: @CPACK_DEBIAN_PACKAGE_HOMEPAGE@
+Vcs-Browser: https://github.com/thecrateapp/crate-decks
+Vcs-Git: https://github.com/thecrateapp/crate-decks.git
+
+Package: crate-decks
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: @CPACK_PACKAGE_DESCRIPTION_SUMMARY@

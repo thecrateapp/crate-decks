@@ -1,0 +1,7 @@
+Decks is desktop DJ software that uses a Crate server as its library and
+brain: the remote library, Crate's analysis, recommendations and Smart Mix,
+on the decks. It also mixes local music files and works with MIDI and HID
+controllers.
+
+Decks is a fork of Mixxx, the free DJ software made by the Mixxx
+Development Team.

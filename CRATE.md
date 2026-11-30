@@ -45,8 +45,10 @@ En macOS, sin `--settingsPath`, la carpeta de ajustes es siempre la del contened
 Cada push y cada PR ejecutan `.github/workflows/develop.yml`, que llama a:
 
 - **`crate-decks-build.yml`** (solo Linux):
-  - **Ubuntu 24.04:** build y todos los tests de `mixxx-test` con `ctest`, sin excluir ninguno.
-  - **AppImage x86_64:** se construye en Ubuntu 22.04, como la de Mixxx, para que funcione en más distribuciones. Es un build de desarrollo: se descarga como artefacto del workflow (14 días) y no se publica como release.
+  - **Ubuntu 24.04:** build, todos los tests de `mixxx-test` con `ctest`, sin excluir ninguno, y el `.deb` (`cpack -G DEB`, con `packaging/deb/`). El `.deb` se instala junto al paquete `mixxx` de Ubuntu: el job falla si comparten algún fichero, si el paquete declara `Replaces`, `Conflicts`, `Breaks` o `Provides`, o si alguna ruta instalada nombra a Mixxx. Después arranca con `--smoke-test`, y `mixxx --version` sigue funcionando.
+  - **AppImage x86_64:** se construye en Ubuntu 22.04, como la de Mixxx, para que funcione en más distribuciones, y arranca con `--version` y con `--smoke-test`.
+  - Los dos paquetes se descargan como artefactos del workflow (14 días).
+- **`crate-decks-release-linux.yml`:** con un tag `decks-vX.Y.Z` llama a `crate-decks-build.yml`, comprueba que la AppImage y el `.deb` llevan la versión del tag, escribe `SHA256SUMS-linux.txt` y los adjunta a una release en borrador con las notas de `docs/releases/<tag>.md`. Diego la publica (G6). En un PR que cambia el workflow llega solo al artefacto `decks-linux-release`.
 - **`pre-commit.yml`:** en los PRs, los hooks de `.pre-commit-config.yaml` sobre los ficheros cambiados; clang-format, solo sobre las líneas cambiadas. codespell no revisa los documentos en español y markdownlint no revisa `docs/plans/`, porque los reescribiría.
 - **`checks.yml`:** clazy, clang-tidy y cobertura.
 - **`crate-decks-release-macos.yml`** (no lo llama `develop.yml`): en los PRs que tocan el empaquetado de macOS, a mano y en los tags `decks-v*`. Construye un DMG firmado ad hoc por arquitectura (arm64 en `macos-15`, x86_64 en `macos-15-intel`), con el entorno de Mixxx de `tools/macos_release_buildenv.sh` en caché. En otro runner limpio abre el DMG, revisa `Info.plist`, la firma, la arquitectura, las librerías y la versión, y arranca `Decks.app` sin `--settingsPath` con los ajustes de un Mixxx en su sitio, que no puede tocar. Los DMG son artefactos del workflow (14 días); solo en un tag se suben a la release del tag, en borrador. El aviso de Gatekeeper para las notas de la release está en [docs/releases/macos-gatekeeper.md](docs/releases/macos-gatekeeper.md).
@@ -59,6 +61,12 @@ pre-commit run --from-ref main --to-ref HEAD   # hooks sobre lo cambiado desde m
 ```
 
 `pre-commit` aplica los arreglos de los hooks, también el `fix: true` de `.markdownlint-cli2.yaml` (markdownlint-cli2 0.23 no tiene `--no-fix`): revisa el diff antes de hacer commit.
+
+**`--smoke-test`** (`src/crate/smoketest.h`): con `--settingsPath` a una carpeta nueva, Decks arranca entero, cierra los diálogos del arranque (un runner no tiene OpenGL ni tarjeta de sonido), se cierra a los 2 s de inicializar la ventana y sale con 0 solo si la carpeta tiene `crate-decks.cfg`, `crate-decks.sqlite` y `crate-decks.log`. En local:
+
+```shell
+QT_QPA_PLATFORM=offscreen build/crate-decks --smoke-test --settingsPath "$(mktemp -d)"
+```
 
 La AppImage del CI necesita el entorno de Mixxx de `tools/appimage_release_buildenv.sh`, con su Qt estática. Con las librerías del sistema, `cpack -G AppImage` sirve para revisar el empaquetado (`.desktop`, icono y ejecutable), pero esa AppImage no arranca: no lleva los plugins de plataforma de Qt.
 

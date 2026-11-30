@@ -1,0 +1,69 @@
+.TH CRATE-DECKS 1 "2026-11-30" "Decks" "User Commands"
+.SH NAME
+crate-decks \- DJ application that uses a Crate server as its library
+.SH SYNOPSIS
+.B crate-decks
+[\fIoptions\fR] [\fIfile\fR ...]
+.SH DESCRIPTION
+.B Decks
+is a DJ application for mixing music live. It plays from local files and
+from a Crate server, which provides the library, its analysis, track
+recommendations and Smart Mix transitions.
+.PP
+Files given on the command line are loaded into the decks at start-up, one
+per deck.
+.SH OPTIONS
+.TP
+.BR \-\-settings\-path " " \fIpath\fR
+Folder for the settings, the library database and the log, instead of
+\fI~/.cratedecks/\fR.
+.TP
+.BR \-\-resource\-path " " \fIpath\fR
+Folder with the resources (skins, controller mappings), instead of the
+installed ones.
+.TP
+.BR \-f ", " \-\-full\-screen
+Start in full-screen mode.
+.TP
+.B \-\-start\-autodj
+Start Auto DJ when Decks starts.
+.TP
+.B \-\-rescan\-library
+Rescan the local library when Decks starts.
+.TP
+.B \-\-safe\-mode
+Start without OpenGL waveforms and spinning vinyl widgets. Try this option if
+Decks crashes at start-up.
+.TP
+.B \-\-controller\-debug
+Log the data received from controllers and the script functions they load.
+.TP
+.B \-\-developer
+Developer mode: more logging, performance statistics and a developer tools
+menu.
+.TP
+.BR \-\-log\-level " " \fIlevel\fR
+Verbosity of the console log: \fIcritical\fR, \fIwarning\fR, \fIinfo\fR,
+\fIdebug\fR or \fItrace\fR.
+.TP
+.BR \-\-locale " " \fIlocale\fR
+Language of the interface, such as \fIes\fR.
+.TP
+.BR \-h ", " \-\-help
+Show all the options.
+.TP
+.BR \-v ", " \-\-version
+Show the version.
+.SH FILES
+.TP
+.I ~/.cratedecks/
+Settings (\fIcrate-decks.cfg\fR), library database (\fIcrate-decks.sqlite\fR)
+and log (\fIcrate-decks.log\fR).
+.TP
+.I /usr/share/crate-decks/
+Skins, controller mappings, effects, fonts and translations.
+.SH SEE ALSO
+https://cratemusic.app
+.SH LICENSE
+GPL-2.0-or-later. The source code is at
+https://github.com/thecrateapp/crate-decks.
