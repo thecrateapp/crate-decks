@@ -125,6 +125,11 @@ class CratePreferences : public QObject {
     bool discreteGpu() const;
     void setDiscreteGpu(bool enabled);
 
+    /// Check once a day, at start, whether GitHub has a newer release of
+    /// Decks, and say so (plan F9.PR4; update/updatecheck.h). On by default.
+    bool checkForUpdates() const;
+    void setCheckForUpdates(bool enabled);
+
     /// The import policy these choices make. Crate's beats stay off until
     /// the server announces the S8 analyzer.
     analysis::Policy analysisPolicy() const;
@@ -140,6 +145,7 @@ class CratePreferences : public QObject {
     void analysisPolicyChanged();
     void stemsChanged();
     void discreteGpuChanged(bool enabled);
+    void checkForUpdatesChanged(bool enabled);
 
   private:
     bool flag(const char* key, bool defaultValue) const;

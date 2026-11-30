@@ -5460,6 +5460,8 @@ if(CRATE)
       src/crate/ui/cratefirstrun.cpp
       src/crate/ui/dlgprefcrate.cpp
       src/crate/ui/systemcheckview.cpp
+      src/crate/ui/updatenotice.cpp
+      src/crate/update/updatecheck.cpp
       src/crate/ui/trackmenuhook.cpp
       src/crate/ui/delegates/camelotdelegate.cpp
       src/crate/ui/delegates/celldelegate.cpp
@@ -5556,6 +5558,7 @@ if(CRATE)
         src/test/crate/crateserverschema_test.cpp
         src/test/crate/crateservers_test.cpp
         src/test/crate/dlgprefcrate_test.cpp
+        src/test/crate/updatecheck_test.cpp
         src/test/crate/cratesession_test.cpp
         src/test/crate/modelstore_test.cpp
         src/test/crate/planclient_test.cpp
