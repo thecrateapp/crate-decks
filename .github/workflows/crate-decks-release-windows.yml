@@ -2,6 +2,8 @@
 
 # Windows package of Decks (F9.PR3): an unsigned x64 MSI built with WiX by
 # CPack, installed and started on a clean runner next to an installed Mixxx.
+# The MSI bundles ONNX Runtime's CPU build (no DirectML or CUDA runtime) and
+# the installed Decks separates a short file with it.
 #
 # - On pull requests that touch C++ code, the build or the Windows
 #   packaging, on pushes to main (to catch MSVC breaks early, Diego
@@ -31,6 +33,7 @@ on:
       - "packaging/wix/**"
       - "res/images/icons/app.cratemusic.decks.ico"
       - "src/**"
+      - "tools/crate-stems/fetch_*.py"
       - "tools/windows_buildenv.bat"
   workflow_dispatch:
 
@@ -105,6 +108,11 @@ jobs:
           path: ${{ env.BUILDENV_ZIP }}
           key: ${{ env.BUILDENV_CACHE_KEY }}
 
+      - name: "Fetch ONNX Runtime"
+        # The CPU build that the MSI bundles for local stem separation (MIT),
+        # pinned by version and SHA-256
+        run: python tools/crate-stems/fetch_onnxruntime.py win-x64 "${{ runner.temp }}\onnxruntime"
+
       - name: "Configure"
         run: >-
           cmake -S . -B build
@@ -131,11 +139,18 @@ jobs:
           -DVINYLCONTROL=ON
           -DWAVPACK=ON
           -DCRATE=ON
+          -DONNXRUNTIME_ROOT="${{ runner.temp }}/onnxruntime"
           -DVCPKG_TARGET_TRIPLET=x64-windows-release
           -L
         env:
           CC: cl
           CXX: cl
+
+      - name: "Check that local separation is built"
+        # CRATE_INFERENCE turns itself off without ONNX Runtime; a package
+        # must not
+        shell: bash
+        run: grep -qx 'CRATE_INFERENCE:BOOL=ON' build/CMakeCache.txt
 
       - name: "Set up MSVC problem matcher"
         uses: ammaraskar/msvc-problem-matcher@0.3.0
@@ -317,6 +332,10 @@ jobs:
           if ("$($info.ProductName) $($info.CompanyName) $($info.FileDescription)" -match '(?i)mixxx') { Write-Output "FAIL: the version information names Mixxx"; $fail = $true }
           python tools/crate-brand/check_install.py $env:DECKS_DIR
           if ($LASTEXITCODE -ne 0) { $fail = $true }
+          # ONNX Runtime next to the executable, and its licence
+          foreach ($file in "onnxruntime.dll", "doc\onnxruntime\LICENSE", "doc\onnxruntime\ThirdPartyNotices.txt") {
+            if (-not (Test-Path (Join-Path $env:DECKS_DIR $file))) { Write-Output "FAIL: $file is not installed"; $fail = $true }
+          }
           $startMenu = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Decks.lnk"
           if (-not (Test-Path $startMenu)) { Write-Output "FAIL: no Start menu entry $startMenu"; $fail = $true }
           $desktop = Join-Path $env:PUBLIC "Desktop\Decks.lnk"
@@ -355,21 +374,34 @@ jobs:
           if ($env:MSI -ne "crate-decks-$version-amd64.msi") { Write-Output "FAIL: $env:MSI is not named after $version"; exit 1 }
           Write-Output "VERSION OK: $version"
 
+      - name: "Download the separation model"
+        # For --smoke-test-stems. Decks downloads it on first use, after
+        # asking; it is not in the MSI
+        run: python tools/crate-stems/fetch_model.py "${{ runner.temp }}\model\htdemucs-onnx-1.onnx"
+
       - name: "Smoke test: --smoke-test"
         # A whole start of the installed Decks on a new settings folder
         # (src/crate/smoketest.h, F9.PR1): resources, database, skin and
-        # shutdown, with every dialog closed. It exits with 0 only if the
-        # folder holds the settings, the database and the log; check them
-        # here too.
+        # shutdown, with every dialog closed, and the separation of five
+        # seconds of audio with the ONNX Runtime of the MSI
+        # (src/crate/stems/stemsmoketest.h). It exits with 0 only if the
+        # folder holds the settings, the database and the log and the stems
+        # are right; check them here too.
         run: |
           $exe = Join-Path $env:DECKS_DIR "crate-decks.exe"
           $settings = Join-Path $env:RUNNER_TEMP "decks-smoke"
+          $model = Join-Path $env:RUNNER_TEMP "model\htdemucs-onnx-1.onnx"
+          $audio = (Resolve-Path "src\test\stems\stem01\sin_mainmix.wav").Path
           New-Item -ItemType Directory -Force $settings | Out-Null
-          $p = Start-Process $exe -ArgumentList "--smoke-test", "--settingsPath", "`"$settings`"" -RedirectStandardOutput smoke.txt -RedirectStandardError smoke-err.txt -PassThru
-          if (-not $p.WaitForExit(300000)) { Stop-Process -Id $p.Id -Force; Write-Output "FAIL: --smoke-test did not exit"; exit 1 }
+          $p = Start-Process $exe -ArgumentList "--smoke-test", "--settingsPath", "`"$settings`"", "--smoke-test-stems", "`"$model`"", "--smoke-test-stems-audio", "`"$audio`"" -RedirectStandardOutput smoke.txt -RedirectStandardError smoke-err.txt -PassThru
+          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; Write-Output "FAIL: --smoke-test did not exit"; exit 1 }
           Get-Content smoke.txt, smoke-err.txt
           Get-ChildItem $settings | Format-Table Name, Length -AutoSize | Out-String -Width 200
           if ($p.ExitCode -ne 0) { Write-Output "FAIL: --smoke-test exited with $($p.ExitCode)"; exit 1 }
+          # The ONNX Runtime of the MSI, never Windows' own in System32
+          $ortDll = [regex]::Escape((Join-Path $env:DECKS_DIR "onnxruntime.dll"))
+          if (-not (Select-String -Path smoke.txt -Pattern "^Stems smoke test: ONNX Runtime 1\.[0-9.]+ from $ortDll$")) { Write-Output "FAIL: not the ONNX Runtime of the MSI"; exit 1 }
+          if (-not (Select-String -Path smoke.txt -Pattern "^Stems smoke test: passed")) { Write-Output "FAIL: the separation did not pass"; exit 1 }
           foreach ($file in "crate-decks.cfg", "crate-decks.sqlite", "crate-decks.log") {
             $path = Join-Path $settings $file
             if (-not (Test-Path $path) -or (Get-Item $path).Length -eq 0) { Write-Output "FAIL: $file missing"; exit 1 }

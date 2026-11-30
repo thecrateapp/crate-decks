@@ -83,7 +83,8 @@ QString buildVersion(const QString& gitDescribe);
 /// The visible credits of what Decks ships from others, for About, as
 /// rich text with links in `linkStyle`: the Solar icons, whose CC BY 4.0
 /// licence asks for attribution and to say what changed (design 14.3, plan
-/// V2.PR5), and the admin's fonts under the SIL Open Font License.
+/// V2.PR5), the admin's fonts under the SIL Open Font License and, in builds
+/// with local separation, ONNX Runtime under the MIT License.
 QString attributionText(const QString& linkStyle);
 
 /// `path`, a location of QStandardPaths for `organization` and
