@@ -337,6 +337,16 @@ bool CmdlineArgs::parse(const QStringList& arguments, CmdlineArgs::ParseMode mod
     QCommandLineOption smokeTest(QStringLiteral("smoke-test"));
     smokeTest.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOption(smokeTest);
+    // With --smoke-test, also separate a short file with the separation
+    // model and the ONNX Runtime of the package (crate/stems/stemsmoketest.h)
+    QCommandLineOption smokeTestStemsModel(
+            QStringLiteral("smoke-test-stems"), QString(), QStringLiteral("model"));
+    smokeTestStemsModel.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOption(smokeTestStemsModel);
+    QCommandLineOption smokeTestStemsAudio(
+            QStringLiteral("smoke-test-stems-audio"), QString(), QStringLiteral("file"));
+    smokeTestStemsAudio.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOption(smokeTestStemsAudio);
 
     const QCommandLineOption color(QStringLiteral("color"),
             forUserFeedback ? QCoreApplication::translate("CmdlineArgs",
@@ -500,6 +510,8 @@ bool CmdlineArgs::parse(const QStringList& arguments, CmdlineArgs::ParseMode mod
 #endif
     m_safeMode = parser.isSet(safeMode) || parser.isSet(safeModeDeprecated);
     m_smokeTest = parser.isSet(smokeTest);
+    m_smokeTestStemsModel = parser.value(smokeTestStemsModel);
+    m_smokeTestStemsAudio = parser.value(smokeTestStemsAudio);
     m_debugAssertBreak = parser.isSet(debugAssertBreak) || parser.isSet(debugAssertBreakDeprecated);
 
     m_musicFiles = parser.positionalArguments();

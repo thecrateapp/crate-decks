@@ -5807,6 +5807,7 @@ if(CRATE)
         src/crate/inference/inferenceruntime.cpp
         src/crate/stems/appstemseparator.cpp
         src/crate/stems/stemseparator.cpp
+        src/crate/stems/stemsmoketest.cpp
     )
     # The application separates locally only with ONNX Runtime
     target_compile_definitions(mixxx-lib PUBLIC __CRATE_INFERENCE__)
@@ -5906,6 +5907,7 @@ if(CRATE)
           src/test/crate/appstemseparator_test.cpp
           src/test/crate/inferenceruntime_test.cpp
           src/test/crate/stemseparator_test.cpp
+          src/test/crate/stemsmoketest_test.cpp
       )
     endif()
   else()

@@ -23,10 +23,21 @@ inline constexpr std::chrono::milliseconds kRunTime{2000};
 /// incomplete. 1 and 2 are the inherited start and command line errors.
 inline constexpr int kFailedExitCode = 3;
 
+/// Exit code when the start succeeded but the separation of
+/// --smoke-test-stems failed (crate/stems/stemsmoketest.h).
+inline constexpr int kStemsFailedExitCode = 4;
+
 /// Why the smoke test cannot run with these arguments, or an empty string.
 /// It needs an explicit --settingsPath, so that it never writes to the
 /// user's real settings folder.
 QString argumentsError(bool settingsPathSet);
+
+/// Why the separation of --smoke-test-stems cannot run with these
+/// arguments, or an empty string; also empty when it is not asked for. It
+/// needs --smoke-test, a model and an audio file that exist, and a build
+/// with local separation (ONNX Runtime): the packaging CI must fail on a
+/// package without it.
+QString stemsArgumentsError(bool smokeTest, const QString& modelPath, const QString& audioPath);
 
 /// The files that a start leaves in a new settings folder: the settings
 /// file (written at shutdown), the library database and the log.
@@ -56,8 +67,9 @@ class DialogDismisser final : public QObject {
 };
 
 /// The exit code of a smoke run whose application returned `exitCode`:
-/// that code if the start failed, kFailedExitCode if a settings file is
-/// missing, and 0 otherwise. Prints the outcome to standard output.
+/// that code if the start or the separation failed, kFailedExitCode if a
+/// settings file is missing, and 0 otherwise. Prints the outcome to standard
+/// output.
 int result(const QString& settingsPath, int exitCode);
 
 } // namespace crate::smoke

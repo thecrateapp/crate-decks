@@ -107,6 +107,40 @@ TEST_F(CrateSmokeTest, KeepsTheExitCodeOfAFailedStart) {
     EXPECT_EQ(1, crate::smoke::result(settingsPath(), 1));
 }
 
+// --smoke-test-stems: the packaging CI separates a short file with the
+// model and the ONNX Runtime of the installed package.
+TEST_F(CrateSmokeTest, StemsNeedTheSmokeTestAModelAndAnAudioFile) {
+    writeFile(settingsDir(), QStringLiteral("model.onnx"), QByteArrayLiteral("graph"));
+    writeFile(settingsDir(), QStringLiteral("mix.wav"), QByteArrayLiteral("RIFF"));
+    const QString model = settingsDir().filePath(QStringLiteral("model.onnx"));
+    const QString audio = settingsDir().filePath(QStringLiteral("mix.wav"));
+
+    // Not asked for
+    EXPECT_TRUE(crate::smoke::stemsArgumentsError(true, QString(), QString()).isEmpty());
+    EXPECT_TRUE(crate::smoke::stemsArgumentsError(false, QString(), QString()).isEmpty());
+    // Only with --smoke-test, and with both files
+    EXPECT_FALSE(crate::smoke::stemsArgumentsError(false, model, audio).isEmpty());
+    EXPECT_FALSE(crate::smoke::stemsArgumentsError(true, model, QString()).isEmpty());
+    EXPECT_FALSE(crate::smoke::stemsArgumentsError(true, QString(), audio).isEmpty());
+    EXPECT_TRUE(crate::smoke::stemsArgumentsError(
+            true, settingsDir().filePath(QStringLiteral("missing.onnx")), audio)
+                    .contains(QStringLiteral("missing.onnx")));
+#ifdef __CRATE_INFERENCE__
+    EXPECT_TRUE(crate::smoke::stemsArgumentsError(true, model, audio).isEmpty());
+#else
+    // A package without ONNX Runtime fails the smoke test
+    EXPECT_TRUE(crate::smoke::stemsArgumentsError(true, model, audio)
+                    .contains(QStringLiteral("ONNX Runtime")));
+#endif
+}
+
+TEST_F(CrateSmokeTest, FailedSeparationFailsTheSmokeTest) {
+    writeAllSettingsFiles();
+
+    EXPECT_EQ(crate::smoke::kStemsFailedExitCode,
+            crate::smoke::result(settingsPath(), crate::smoke::kStemsFailedExitCode));
+}
+
 TEST_F(CrateSmokeTest, DismissesModalDialogs) {
     // A runner has no OpenGL and no sound card: the start's warnings must
     // not wait for a click that never comes.
@@ -151,6 +185,25 @@ TEST_F(CrateSmokeTest, CommandLineOptionIsParsed) {
         ASSERT_TRUE(args.parse(4, argv));
         EXPECT_TRUE(args.getSmokeTest());
         EXPECT_TRUE(args.getSettingsPathSet());
+        EXPECT_TRUE(args.getSmokeTestStemsModel().isEmpty());
+    }
+    {
+        QByteArray stemsOption = QByteArrayLiteral("--smoke-test-stems");
+        QByteArray model = QByteArrayLiteral("htdemucs-onnx-1.onnx");
+        QByteArray audioOption = QByteArrayLiteral("--smoke-test-stems-audio");
+        QByteArray audio = QByteArrayLiteral("mix.wav");
+        char* argv[] = {program.data(),
+                option.data(),
+                stemsOption.data(),
+                model.data(),
+                audioOption.data(),
+                audio.data(),
+                settingsOption.data(),
+                path.data()};
+        CmdlineArgs args;
+        ASSERT_TRUE(args.parse(8, argv));
+        EXPECT_EQ(QStringLiteral("htdemucs-onnx-1.onnx"), args.getSmokeTestStemsModel());
+        EXPECT_EQ(QStringLiteral("mix.wav"), args.getSmokeTestStemsAudio());
     }
 #endif
 }
