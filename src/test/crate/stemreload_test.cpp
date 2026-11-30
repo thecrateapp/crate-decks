@@ -11,6 +11,7 @@
 
 #include "control/controlobject.h"
 #include "crate/stems/stemsidecar.h"
+#include "mixer/playerinfo.h"
 #include "test/crate/sidecardecktest.h"
 
 namespace {
@@ -39,6 +40,7 @@ class StemReloadTest : public crate::test::SidecarDeckTest {
         });
         m_pTrack = Track::newTemporary(m_original);
         StemReload::Options options;
+        options.pPlayerInfo = &PlayerInfo::instance();
         options.load = [this](const TrackPointer& pTrack, const QString& group) {
             ++m_loads;
             ASSERT_EQ(m_sGroup1, group);

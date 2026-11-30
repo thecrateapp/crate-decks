@@ -10,6 +10,7 @@
 #include "track/track_decl.h"
 
 class ControlProxy;
+class PlayerInfo;
 
 namespace crate {
 
@@ -26,6 +27,8 @@ class StemReload : public QObject {
     Q_OBJECT
   public:
     struct Options {
+        /// The decks' tracks. Required; not owned, and must outlive this.
+        PlayerInfo* pPlayerInfo = nullptr;
         /// Loads the track into the deck, stopped. Required.
         std::function<void(const TrackPointer& pTrack, const QString& group)> load;
         /// The main decks. Defaults to [Channel1] to [ChannelN] with N from

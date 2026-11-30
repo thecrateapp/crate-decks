@@ -1048,6 +1048,7 @@ void CrateServerFeature::startLoading() {
     // Stems that finish while their track is in a stopped deck play at once;
     // a playing deck plays them from its next load (ST6.PR1)
     StemReload::Options reload;
+    reload.pPlayerInfo = m_dependencies.pPlayerInfo;
     reload.load = [this](const TrackPointer& pTrack, const QString& group) {
         emit loadTrackToPlayer(pTrack,
                 group,

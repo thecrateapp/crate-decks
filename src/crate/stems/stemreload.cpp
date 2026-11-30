@@ -40,14 +40,16 @@ double control(const QString& group, const char* key) {
 StemReload::StemReload(Options options, QObject* parent)
         : QObject(parent),
           m_options(std::move(options)) {
-    connect(&PlayerInfo::instance(),
-            &PlayerInfo::trackChanged,
-            this,
-            &StemReload::onTrackChanged);
+    if (m_options.pPlayerInfo) {
+        connect(m_options.pPlayerInfo,
+                &PlayerInfo::trackChanged,
+                this,
+                &StemReload::onTrackChanged);
+    }
 }
 
 void StemReload::onStemsReady(const QString& sidecarPath) {
-    if (!m_options.load) {
+    if (!m_options.load || !m_options.pPlayerInfo) {
         return;
     }
     QStringList decks;
@@ -62,7 +64,7 @@ void StemReload::onStemsReady(const QString& sidecarPath) {
     }
     const QString sidecar = canonical(sidecarPath);
     for (const QString& group : std::as_const(decks)) {
-        const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(group);
+        const TrackPointer pTrack = m_options.pPlayerInfo->getTrackInfo(group);
         if (!pTrack || canonical(StemSidecar::pathFor(pTrack->getLocation())) != sidecar) {
             continue;
         }
