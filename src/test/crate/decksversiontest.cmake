@@ -4,6 +4,7 @@
 # The cases of crate_decks_version() are those of
 # CrateBrandingTest.BuildVersionComesFromDecksTags (brandingtest.cpp), so the
 # packages and --version agree.
+cmake_minimum_required(VERSION 3.22)
 
 if(NOT SOURCE_DIR)
   message(FATAL_ERROR "SOURCE_DIR is not set")

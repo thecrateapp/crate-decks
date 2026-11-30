@@ -3,6 +3,7 @@
 # crate-decks.exe (src/crate/decks.rc). Run at build time, like gitinfo.cmake,
 # so that the version follows the commit without configuring again.
 # configure_file() only writes the file when it changes.
+cmake_minimum_required(VERSION 3.22)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules")
 include(GitInfo)
 include(CrateDecksVersion)
