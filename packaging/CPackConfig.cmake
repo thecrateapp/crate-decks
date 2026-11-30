@@ -102,4 +102,10 @@ if(CPACK_GENERATOR STREQUAL "DragNDrop")
   # the link to /Applications that DragNDrop adds.
   set(CPACK_DMG_VOLUME_NAME "Decks")
   set(CPACK_PACKAGE_ICON "${CPACK_CRATE_MACOS_ICNS}")
+  # No licence agreement to accept on opening: CMake < 3.23 made one of
+  # CPACK_RESOURCE_FILE_LICENSE, which opens with Mixxx's name and stops a
+  # scripted hdiutil attach. The GPL asks for no agreement; the licences are
+  # in the bundle (Contents/Resources/licenses).
+  unset(CPACK_RESOURCE_FILE_LICENSE)
+  set(CPACK_DMG_SLA_USE_RESOURCE_FILE_LICENSE OFF)
 endif()
