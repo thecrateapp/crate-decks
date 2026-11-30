@@ -5,6 +5,9 @@
 
 #include "analyzer/analyzertrack.h"
 #include "analyzer/constants.h"
+#if defined(__CRATE__) && defined(__STEM__)
+#include "crate/stems/sidecarsource.h"
+#endif
 #include "engine/filters/enginefilterbessel4.h"
 #include "track/track.h"
 #include "util/logger.h"
@@ -105,7 +108,13 @@ bool AnalyzerWaveform::shouldAnalyze(TrackPointer pTrack) const {
     ConstWaveformPointer pLoadedTrackWaveform;
     ConstWaveformPointer pLoadedTrackWaveformSummary;
 #ifdef __STEM__
+#ifdef __CRATE__
+    // Decks (STEM-D9): stems from a sidecar keep the waveform of the file,
+    // which has no stem data; only a stem file's need it
+    const bool isStemTrack = pTrack->hasStem() && !crate::hasSidecarStems(*pTrack);
+#else
     bool isStemTrack = !pTrack->getStemInfo().isEmpty();
+#endif
 #endif
 
     TrackId trackId = pTrack->getId();

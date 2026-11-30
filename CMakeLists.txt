@@ -5488,6 +5488,13 @@ endif()
 # without it still keeps away from the settings of an installed Mixxx.
 option(CRATE "Crate server integration: library, analysis and Smart Mix" ON)
 if(CRATE)
+  # Decks plays the stems of its sidecars on the decks (stems plan ST6)
+  if(NOT STEM)
+    message(
+      FATAL_ERROR
+      "CRATE needs STEM, the decks' stems playback: enable FFMPEG and STEM"
+    )
+  endif()
   target_compile_definitions(mixxx-lib PUBLIC __CRATE__)
   target_sources(
     mixxx-lib
@@ -5543,6 +5550,7 @@ if(CRATE)
       src/crate/smartmix/transitionplan.cpp
       src/crate/stems/resampler.cpp
       src/crate/stems/nistemexport.cpp
+      src/crate/stems/sidecarsource.cpp
       src/crate/stems/stemanalyzer.cpp
       src/crate/stems/stemdsp.cpp
       src/crate/stems/stemjobs.cpp
@@ -5666,6 +5674,7 @@ if(CRATE)
         src/test/crate/modelstore_test.cpp
         src/test/crate/planclient_test.cpp
         src/test/crate/sethistory_test.cpp
+        src/test/crate/sidecarplayback_test.cpp
         src/test/crate/smartmixdirector_test.cpp
         src/test/crate/stemanalyzer_test.cpp
         src/test/crate/stemdsp_test.cpp

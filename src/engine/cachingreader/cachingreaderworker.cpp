@@ -7,6 +7,7 @@
 #include "analyzer/analyzersilence.h"
 #ifdef __CRATE__
 #include "crate/cache/progressiveregistry.h"
+#include "crate/stems/sidecarsource.h"
 #endif
 #include "moc_cachingreaderworker.cpp"
 #include "sources/soundsourceproxy.h"
@@ -230,6 +231,13 @@ void CachingReaderWorker::loadTrack(const TrackPointer& pTrack) {
     config.setStemMask(stemMask);
 #endif
     m_pAudioSource = SoundSourceProxy(pTrack).openAudioSource(config);
+#if defined(__CRATE__) && defined(__STEM__)
+    // Decks (STEM-D9): a main deck plays the track's stem sidecar when it
+    // matches the file; samplers and preview decks play the file
+    if (m_pAudioSource && m_maxSupportedChannel == mixxx::audio::ChannelCount::stem()) {
+        m_pAudioSource = crate::openMainDeckSource(pTrack, std::move(m_pAudioSource), stemMask);
+    }
+#endif
     if (!m_pAudioSource) {
         kLogger.warning()
                 << m_group

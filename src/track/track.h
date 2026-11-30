@@ -356,6 +356,12 @@ class Track : public QObject {
         return m_stemInfo;
     }
     // Setter is only available internally. See setStemPointsWhileLocked
+#ifdef __CRATE__
+    /// Decks (STEM-D9): the stems of a track whose file has none, from its
+    /// stem sidecar. Not stored: set on every load (crate::SidecarSource).
+    /// Emits stemsUpdated() when they change.
+    void setStemInfos(QList<StemInfo> stemInfos);
+#endif
 
     bool hasStem() const {
         const QMutexLocker lock(&m_qMutex);
