@@ -2470,7 +2470,8 @@ else()
   qt_add_executable(mixxx WIN32 src/main.cpp MANUAL_FINALIZATION)
 endif()
 # Crate Decks: the executable is crate-decks, apart from an installed mixxx
-if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
+# (crate-decks.exe on Windows)
+if((UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN) OR WIN32)
   set_target_properties(mixxx PROPERTIES OUTPUT_NAME crate-decks)
 endif()
 
@@ -3303,39 +3304,36 @@ add_custom_target(
 )
 
 # Windows-only resource file
+# Crate Decks: the icon and version information of Decks (src/crate/decks.rc)
+# instead of Mixxx's (src/mixxx.rc). The version is Decks' (crate::buildVersion,
+# cmake/modules/CrateDecksVersion.cmake), written at build time like gitinfo.h.
 if(WIN32)
-  string(TIMESTAMP MIXXX_YEAR "%Y")
-
-  set(
-    MIXXX_FILEVERSION
-    "${CMAKE_PROJECT_VERSION_MAJOR},${CMAKE_PROJECT_VERSION_MINOR},${CMAKE_PROJECT_VERSION_PATCH}"
+  add_custom_target(
+    crate-decks-versioninfo
+    COMMAND
+      ${CMAKE_COMMAND} -DGIT_DESCRIBE=${GIT_DESCRIBE}
+      -DGIT_COMMIT_DATE=${GIT_COMMIT_DATE}
+      -DINPUT_FILE=${CMAKE_CURRENT_SOURCE_DIR}/src/crate/decks.rc.include.in
+      -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/src/crate/decks.rc.include -P
+      ${CMAKE_CURRENT_SOURCE_DIR}/cmake/scripts/cratedecksversioninfo.cmake
+    COMMENT "Update the version information of Decks in decks.rc.include"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/src/crate/decks.rc.include"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   )
-  set(MIXXX_PRODUCTVERSION "${MIXXX_FILEVERSION}")
-
-  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(MIXXX_DEBUG 1)
-  else()
-    set(MIXXX_DEBUG 0)
-  endif()
-
-  if(MIXXX_VERSION_PRERELEASE STREQUAL "")
-    set(MIXXX_PRERELEASE 0)
-  else()
-    set(MIXXX_PRERELEASE 1)
-  endif()
-
-  # uses MIXXX_YEAR MIXXX_FILEVERSION MIXXX_PRODUCTVERSION MIXXX_VERSION MIXXX_DEBUG MIXXX_PRERELEASE
-  configure_file("src/mixxx.rc.include.in" "src/mixxx.rc.include" @ONLY)
-  add_dependencies(mixxx mixxx-gitinfo)
+  add_dependencies(mixxx crate-decks-versioninfo)
 
   target_sources(
     mixxx
     PRIVATE
-      src/mixxx.rc
-      "${CMAKE_CURRENT_BINARY_DIR}/src/mixxx.rc.include"
-      "${CMAKE_CURRENT_BINARY_DIR}/src/gitinfo.h"
+      src/crate/decks.rc
+      "${CMAKE_CURRENT_BINARY_DIR}/src/crate/decks.rc.include"
   )
-  target_include_directories(mixxx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(
+    mixxx
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_BINARY_DIR}/src/crate"
+  )
 endif()
 
 # Chromaprint

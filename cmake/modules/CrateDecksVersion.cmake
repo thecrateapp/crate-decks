@@ -1,6 +1,6 @@
-# Crate Decks: the version of a Decks build, for the package names. It is
-# computed like crate::buildVersion() (src/crate/appidentity.cpp), which About
-# and --version show. Test:
+# Crate Decks: the version of a Decks build, for the package names and the
+# Windows version information. It is computed like crate::buildVersion()
+# (src/crate/appidentity.cpp), which About and --version show. Test:
 # src/test/crate/decksversiontest.cmake (ctest CrateDecksVersion).
 
 # The product version, crate::kApplicationVersion in
@@ -37,4 +37,39 @@ function(crate_decks_version git_describe product_version out_var)
     set(version "${product_version}-unknown")
   endif()
   set(${out_var} "${version}" PARENT_SCOPE)
+endfunction()
+
+# The numeric form of `version` (crate_decks_version()) for Windows: the
+# ProductVersion of the MSI and the version resource of the executable.
+# "X.Y.Z", or "X.Y.Z.N" for N commits after the tag of X.Y.Z. Windows
+# Installer compares only X.Y.Z, so every build between two tags upgrades
+# the previous one in place (MajorUpgrade with AllowSameVersionUpgrades in
+# CPack's template). It fails when the version is not numeric or does not
+# fit (X and Y up to 255, Z and N up to 65535).
+function(crate_decks_numeric_version version out_var)
+  if(NOT version MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+    message(FATAL_ERROR "Decks version ${version} is not X.Y.Z")
+  endif()
+  set(major "${CMAKE_MATCH_1}")
+  set(minor "${CMAKE_MATCH_2}")
+  set(patch "${CMAKE_MATCH_3}")
+  set(numeric "${major}.${minor}.${patch}")
+  set(count "")
+  if(version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+-([0-9]+)-g[0-9a-f]+")
+    set(count "${CMAKE_MATCH_1}")
+    string(APPEND numeric ".${count}")
+  endif()
+  if(major GREATER 255 OR minor GREATER 255 OR patch GREATER 65535)
+    message(
+      FATAL_ERROR
+      "Decks version ${version} does not fit a Windows Installer version"
+    )
+  endif()
+  if(count AND count GREATER 65535)
+    message(
+      FATAL_ERROR
+      "Decks version ${version} does not fit a Windows Installer version"
+    )
+  endif()
+  set(${out_var} "${numeric}" PARENT_SCOPE)
 endfunction()
