@@ -1,0 +1,112 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow
+
+# Linux release of Decks (F9.PR1): the AppImage and the .deb of a
+# decks-vX.Y.Z tag, attached to a draft GitHub release that Diego publishes
+# (gate G6). crate-decks-build.yml builds, tests and smoke-tests both
+# packages; this workflow checks that they carry the tag's version and adds
+# their checksums. Only a tag publishes: a pull request that changes this
+# file, or a run by hand, stops at the workflow artifact.
+
+name: Decks release (Linux)
+
+on:
+  push:
+    tags:
+      - "decks-v*"
+  pull_request:
+    paths:
+      - ".github/workflows/crate-decks-release-linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read #  to fetch code (actions/checkout)
+
+jobs:
+  build:
+    permissions:
+      contents: read #  to fetch code (actions/checkout)
+      actions: write # to delete outdated ccache caches (gh cache delete)
+    uses: ./.github/workflows/crate-decks-build.yml
+
+  release-files:
+    name: Release files
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: "Download the packages"
+        uses: actions/download-artifact@v8
+        with:
+          pattern: crate-decks-*
+          path: release
+          merge-multiple: true
+
+      - name: "Check the packages and write their checksums"
+        # One AppImage and one .deb, named after the same version; on a tag,
+        # the tag's version
+        run: |
+          cd release
+          ls -la
+          APPIMAGES=(crate-decks-*-x86_64.AppImage)
+          DEBS=(crate-decks-*-x86_64.deb)
+          if [ "${#APPIMAGES[@]}" != 1 ] || [ "${#DEBS[@]}" != 1 ] ||
+            [ ! -f "${APPIMAGES[0]}" ] || [ ! -f "${DEBS[0]}" ]; then
+            echo "FAIL: expected one AppImage and one .deb"
+            exit 1
+          fi
+          VERSION=${APPIMAGES[0]#crate-decks-}
+          VERSION=${VERSION%-x86_64.AppImage}
+          if [ "${DEBS[0]}" != "crate-decks-${VERSION}-x86_64.deb" ]; then
+            echo "FAIL: the AppImage and the .deb have different versions"
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "decks-v${VERSION}" ]; then
+            echo "FAIL: ${GITHUB_REF_NAME} built version ${VERSION}"
+            exit 1
+          fi
+          sha256sum "${APPIMAGES[0]}" "${DEBS[0]}" >SHA256SUMS-linux.txt
+          cat SHA256SUMS-linux.txt
+          echo "Version ${VERSION}"
+
+      - name: "Upload the release files"
+        uses: actions/upload-artifact@v7
+        with:
+          name: decks-linux-release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    # Only a decks-vX.Y.Z tag reaches this job. The release is a draft with
+    # the notes of docs/releases/<tag>.md: Diego publishes it (gate G6). The
+    # macOS and Windows workflows add their packages to the same release.
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/decks-v')
+    needs: release-files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to create the draft release and upload its files
+    steps:
+      - name: "Check out repository"
+        uses: actions/checkout@v7
+
+      - name: "Download the release files"
+        uses: actions/download-artifact@v8
+        with:
+          name: decks-linux-release
+          path: release
+
+      - name: "Attach the packages to the draft release"
+        run: |
+          NOTES="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ ! -f "${NOTES}" ]; then
+            echo "FAIL: ${NOTES} is missing"
+            exit 1
+          fi
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --draft --verify-tag \
+              --title "Decks ${GITHUB_REF_NAME#decks-v}" --notes-file "${NOTES}"
+          fi
+          gh release upload "${GITHUB_REF_NAME}" release/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
