@@ -28,6 +28,7 @@ on:
       - "res/images/icons/app.cratemusic.decks.ico"
       - "src/crate/appidentity.*"
       - "src/crate/decks.rc*"
+      - "src/crate/smoketest.*"
       - "src/util/cmdlineargs.cpp"
       - "tools/windows_buildenv.bat"
   workflow_dispatch:
@@ -351,6 +352,27 @@ jobs:
           if ($env:MSI -ne "crate-decks-$version-amd64.msi") { Write-Output "FAIL: $env:MSI is not named after $version"; exit 1 }
           Write-Output "VERSION OK: $version"
 
+      - name: "Smoke test: --smoke-test"
+        # A whole start of the installed Decks on a new settings folder
+        # (src/crate/smoketest.h, F9.PR1): resources, database, skin and
+        # shutdown, with every dialog closed. It exits with 0 only if the
+        # folder holds the settings, the database and the log; check them
+        # here too.
+        run: |
+          $exe = Join-Path $env:DECKS_DIR "crate-decks.exe"
+          $settings = Join-Path $env:RUNNER_TEMP "decks-smoke"
+          New-Item -ItemType Directory -Force $settings | Out-Null
+          $p = Start-Process $exe -ArgumentList "--smoke-test", "--settingsPath", "`"$settings`"" -RedirectStandardOutput smoke.txt -RedirectStandardError smoke-err.txt -PassThru
+          if (-not $p.WaitForExit(300000)) { Stop-Process -Id $p.Id -Force; Write-Output "FAIL: --smoke-test did not exit"; exit 1 }
+          Get-Content smoke.txt, smoke-err.txt
+          Get-ChildItem $settings | Format-Table Name, Length -AutoSize | Out-String -Width 200
+          if ($p.ExitCode -ne 0) { Write-Output "FAIL: --smoke-test exited with $($p.ExitCode)"; exit 1 }
+          foreach ($file in "crate-decks.cfg", "crate-decks.sqlite", "crate-decks.log") {
+            $path = Join-Path $settings $file
+            if (-not (Test-Path $path) -or (Get-Item $path).Length -eq 0) { Write-Output "FAIL: $file missing"; exit 1 }
+          }
+          Write-Output "SMOKE TEST OK"
+
       - name: "Smoke test: start with the default settings folder"
         # Start the installed Decks as a user would, without --settingsPath.
         # Its settings and log must go to its own folder,
@@ -417,6 +439,8 @@ jobs:
             decks-first-start.png
             version.txt
             version-err.txt
+            smoke.txt
+            smoke-err.txt
           if-no-files-found: ignore
           retention-days: 14
 
@@ -437,6 +461,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: "Check out repository"
+        # For the release notes, docs/releases/<tag>.md
+        uses: actions/checkout@v7
+
       - name: "Download the MSI"
         uses: actions/download-artifact@v8
         with:
@@ -444,10 +472,18 @@ jobs:
           path: msi
 
       - name: "Upload to the release"
+        # Like the Linux workflow (crate-decks-release-linux.yml): whichever
+        # platform comes first creates the draft with the tag's notes
         run: |
+          NOTES="docs/releases/${TAG}.md"
+          if [ ! -f "${NOTES}" ]; then
+            echo "FAIL: ${NOTES} is missing"
+            exit 1
+          fi
+          (cd msi && sha256sum "$MSI" >SHA256SUMS-windows.txt && cat SHA256SUMS-windows.txt)
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             # Another platform's workflow may create it at the same time
-            gh release create "$TAG" --draft --verify-tag --title "Decks ${TAG#decks-v}" --notes "" ||
+            gh release create "$TAG" --draft --verify-tag --title "Decks ${TAG#decks-v}" --notes-file "${NOTES}" ||
               gh release view "$TAG" >/dev/null
           fi
-          gh release upload "$TAG" "msi/$MSI" --clobber
+          gh release upload "$TAG" "msi/$MSI" msi/SHA256SUMS-windows.txt --clobber
