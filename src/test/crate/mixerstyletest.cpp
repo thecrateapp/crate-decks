@@ -159,6 +159,53 @@ TEST_F(CrateSkinMixerTest, MeterTurnsToWarningAboveItsLevel) {
     EXPECT_TRUE(near(image.pixel(1, size.height() - qRound(scale * 0.5)), deck));
 }
 
+// GU1 mockups decks.js: a stem's level is a 2 px bar in the deck colour
+// above its rail, from the rail's start, as long as the level.
+TEST_F(CrateSkinMixerTest, StemLevelSitsAboveTheRail) {
+    const crate::StemLevelStyle style = crate::StemLevelStyle::fromVariables(m_variables);
+    ASSERT_TRUE(style.isValid());
+    const QSize size(106, 18);
+    const QColor deck = colourOf(m_variables, QStringLiteral("CrateDeckAC"));
+    QImage image = canvas(size);
+    {
+        QPainter painter(&image);
+        crate::paintStemRailLevel(&painter, size, 0.5, deck, style);
+    }
+    QColor lit = deck;
+    lit.setAlphaF(static_cast<float>(style.opacity));
+    lit = over(lit, m_background);
+    // Rows 5 and 6: 4.5 to 6.5 in the mockups, 5 px above the rail at 9.5
+    EXPECT_TRUE(near(image.pixel(4, 5), lit));
+    EXPECT_TRUE(near(image.pixel(50, 6), lit));
+    EXPECT_TRUE(near(image.pixel(60, 5), m_background)) << "longer than the level";
+    EXPECT_TRUE(near(image.pixel(1, 5), m_background)) << "before the rail's start";
+    EXPECT_TRUE(near(image.pixel(20, 9), m_background)) << "over the rail line";
+    EXPECT_TRUE(near(image.pixel(20, 3), m_background));
+}
+
+// GU1 mockups .stem-chip: a 3 by 12 px column before the name, lit from the
+// bottom in the deck colour over a faint track.
+TEST_F(CrateSkinMixerTest, StemChipLevelFillsFromTheBottom) {
+    const crate::StemLevelStyle style = crate::StemLevelStyle::fromVariables(m_variables);
+    ASSERT_TRUE(style.isValid());
+    const QSize size(70, 22);
+    const QColor deck = colourOf(m_variables, QStringLiteral("CrateDeckBD"));
+    QImage image = canvas(size);
+    {
+        QPainter painter(&image);
+        crate::paintStemChipLevel(&painter, size, 0.5, deck, style);
+    }
+    // Border and padding before it: 9 px; centred: rows 5 to 16
+    EXPECT_EQ(9, qRound(style.columnLeft));
+    EXPECT_TRUE(near(image.pixel(9, 16), deck));
+    EXPECT_TRUE(near(image.pixel(11, 11), deck));
+    EXPECT_TRUE(near(image.pixel(10, 10), over(style.columnTrack, m_background)));
+    EXPECT_TRUE(near(image.pixel(10, 5), over(style.columnTrack, m_background)));
+    EXPECT_TRUE(near(image.pixel(10, 4), m_background));
+    EXPECT_TRUE(near(image.pixel(12, 12), m_background));
+    EXPECT_TRUE(near(image.pixel(8, 12), m_background));
+}
+
 // The skin's level meters and 1 px lanes are SliderComposed widgets without
 // a <Handle>: MeterPainter paints them. Setting one up must not ask for a
 // handle pixmap, which aborted every skin load with DEBUG_ASSERT on.

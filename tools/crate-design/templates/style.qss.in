@@ -883,7 +883,8 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
 #MonoStemName[highlight="1"] {
   color: {{textFaint}};
 }
-#CrateStemRail {
+#CrateStemRail,
+[objectName^="CrateMeterStem"] {
   min-height: {{stemRailHeight}};
   max-height: {{stemRailHeight}};
 }
@@ -916,7 +917,8 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
 [objectName^="MonoStemChipText"] {
   color: {{textSecondary}};
   border: {{strokeHairline}} solid transparent;
-  padding: 0 {{stemChipPaddingRight}} 0 {{stemChipPaddingLeft}};
+  /* Room for the level column (CrateMeterChip) before the name */
+  padding: 0 {{stemChipPaddingRight}} 0 {{stemChipPaddingLeft + stemChipLevelWidth + stemChipGap}};
   min-height: {{stemChipHeight - strokeHairline - strokeHairline}};
   max-height: {{stemChipHeight - strokeHairline - strokeHairline}};
 }
@@ -1111,11 +1113,15 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
 /* The colour that fills a fader's handle while it moves or syncs, and
    lights a meter (crate/ui/skin/mixerstyle.cpp) */
 [objectName^="CrateFader"][objectName$="AC"],
-#CrateMeterVuAC {
+#CrateMeterVuAC,
+#CrateMeterStemAC,
+#CrateMeterChipAC {
   color: {{deckA}};
 }
 [objectName^="CrateFader"][objectName$="BD"],
-#CrateMeterVuBD {
+#CrateMeterVuBD,
+#CrateMeterStemBD,
+#CrateMeterChipBD {
   color: {{deckB}};
 }
 #CrateFaderCross,

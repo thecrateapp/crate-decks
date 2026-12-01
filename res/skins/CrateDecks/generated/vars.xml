@@ -50,6 +50,16 @@
   <SetVariable name="CrateStemBass">#0e7490</SetVariable>
   <SetVariable name="CrateStemOther">#999ca0</SetVariable>
   <SetVariable name="CrateStemVocals">#fbbf24</SetVariable>
+  <!-- The level of each stem (crate/ui/skin/mixerstyle.cpp): a bar above a
+       stem's rail, a lit column in a stem's chip, in the deck's colour -->
+  <SetVariable name="CrateStemLevelHeight">2</SetVariable>
+  <SetVariable name="CrateStemLevelOffset">5</SetVariable>
+  <SetVariable name="CrateStemLevelOpacity">0.85</SetVariable>
+  <SetVariable name="CrateStemRailInset">3</SetVariable>
+  <SetVariable name="CrateStemChipLevelWidth">3</SetVariable>
+  <SetVariable name="CrateStemChipLevelHeight">12</SetVariable>
+  <SetVariable name="CrateStemChipLevelTrack">#14f1f5f9</SetVariable>
+  <SetVariable name="CrateStemChipLevelLeft">9</SetVariable>
   <SetVariable name="CrateWaveMidAccent">#06b6d4</SetVariable>
   <SetVariable name="CrateWaveHighAccent">#67e8f9</SetVariable>
   <SetVariable name="CrateWaveLowNeutral">#4a4c52</SetVariable>

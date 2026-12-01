@@ -56,6 +56,7 @@ class SetHistory;
 class StemEvidenceStore;
 class SmartMixAssist;
 class StemJobs;
+class StemReload;
 class StemSync;
 struct Confirmation;
 } // namespace crate
@@ -417,6 +418,7 @@ class CrateServerFeature : public LibraryFeature {
     std::unique_ptr<LocalStemSeparator> m_pLocalSeparator;
     std::unique_ptr<StemSync> m_pStemSync;
     std::unique_ptr<StemJobs> m_pStemJobs;
+    std::unique_ptr<StemReload> m_pStemReload;
     /// Servers whose capabilities let this account upload stem analyses.
     QSet<QString> m_stemUploads;
     /// The decks whose play is being confirmed.

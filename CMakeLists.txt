@@ -5492,6 +5492,13 @@ endif()
 # without it still keeps away from the settings of an installed Mixxx.
 option(CRATE "Crate server integration: library, analysis and Smart Mix" ON)
 if(CRATE)
+  # Decks plays the stems of its sidecars on the decks (stems plan ST6)
+  if(NOT STEM)
+    message(
+      FATAL_ERROR
+      "CRATE needs STEM, the decks' stems playback: enable FFMPEG and STEM"
+    )
+  endif()
   target_compile_definitions(mixxx-lib PUBLIC __CRATE__)
   # crate::ModelStore inflates the GPU provider libraries it downloads from
   # inside NuGet packages (ST4.PR4)
@@ -5554,9 +5561,11 @@ if(CRATE)
       src/crate/smartmix/transitionplan.cpp
       src/crate/stems/resampler.cpp
       src/crate/stems/nistemexport.cpp
+      src/crate/stems/sidecarsource.cpp
       src/crate/stems/stemanalyzer.cpp
       src/crate/stems/stemdsp.cpp
       src/crate/stems/stemjobs.cpp
+      src/crate/stems/stemreload.cpp
       src/crate/stems/stemsidecar.cpp
       src/crate/stems/stemsync.cpp
       src/crate/system/gpus.cpp
@@ -5678,6 +5687,7 @@ if(CRATE)
         src/test/crate/planclient_test.cpp
         src/test/crate/planvalidator_test.cpp
         src/test/crate/sethistory_test.cpp
+        src/test/crate/sidecarplayback_test.cpp
         src/test/crate/smartmixdirector_test.cpp
         src/test/crate/smartmixdirector_refinement_test.cpp
         src/test/crate/localrefiner_test.cpp
@@ -5685,6 +5695,7 @@ if(CRATE)
         src/test/crate/stemdsp_test.cpp
         src/test/crate/stemevidencestore_test.cpp
         src/test/crate/stemjobs_test.cpp
+        src/test/crate/stemreload_test.cpp
         src/test/crate/stemsidecar_test.cpp
         src/test/crate/stemsync_test.cpp
         src/test/crate/systemcheck_test.cpp

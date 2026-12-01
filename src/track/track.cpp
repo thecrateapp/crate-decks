@@ -1489,6 +1489,19 @@ bool Track::setStemInfosWhileLocked(QList<StemInfo> stemInfos) {
     return true;
 }
 
+#ifdef __CRATE__
+void Track::setStemInfos(QList<StemInfo> stemInfos) {
+    {
+        const QMutexLocker lock(&m_qMutex);
+        if (m_stemInfo == stemInfos) {
+            return;
+        }
+        setStemInfosWhileLocked(std::move(stemInfos));
+    }
+    emit stemsUpdated();
+}
+#endif
+
 bool Track::importPendingStemInfosWhileLocked() {
     const QList<StemInfo> stemInfos =
             mixxx::StemInfoImporter::importStemInfos(

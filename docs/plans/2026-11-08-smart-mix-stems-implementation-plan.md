@@ -472,6 +472,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 - `src/crate/stems/stemreload.{h,cpp}`: stems that finish while the track is in a deck apply on the next load; a stopped deck reloads by itself and keeps its position.
 - Stem controls on the CrateDecks skin, from tokens. The skin already lays out the rails (2 decks) and chips (4 decks) since V2.PR2.
 - A level control per stem (`[ChannelN_StemM],vu_meter` or the name Mixxx's stem groups suggest), computed in the engine like the channel VU: no allocation or locks on the engine thread. Mixxx has no per-stem level, and the rails and chips need one.
+  - **Found in ST6.PR1:** Mixxx at `bc49961` already has it. `EngineDeck` computes `[ChannelN_StemM],vu_meter` (with `_left`, `_right` and the peak indicators) after each stem's gain, like the channel VU. The rails and chips use it. The only engine patch is in `enginedeck.cpp`: the stems buffer is allocated when the deck is created, not on the engine thread at the first stem buffer.
 
 **Tests:**
 - `sidecarplayback_test.cpp`:

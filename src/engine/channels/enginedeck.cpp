@@ -12,6 +12,7 @@
 #include "moc_enginedeck.cpp"
 #include "track/track.h"
 #include "util/assert.h"
+#include "util/defs.h"
 #include "util/sample.h"
 
 EngineDeck::EngineDeck(
@@ -65,6 +66,11 @@ EngineDeck::EngineDeck(
 
     m_pStemCount = std::make_unique<ControlObject>(ConfigKey(getGroup(), "stem_count"));
     m_pStemCount->setReadOnly();
+#ifdef __CRATE__
+    // Decks (ST6): the buffer of the stems is ready before a deck plays them,
+    // so that processStem() never allocates on the engine thread
+    m_stemBuffer = mixxx::SampleBuffer(kMaxEngineSamples * mixxx::kMaxSupportedStems);
+#endif
 
     m_stemGain.reserve(mixxx::kMaxSupportedStems);
     m_stemMute.reserve(mixxx::kMaxSupportedStems);

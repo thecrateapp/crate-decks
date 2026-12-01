@@ -96,12 +96,50 @@ void paintLevelLane(QPainter* pPainter,
         const QColor& colour,
         const LevelMeterStyle& style);
 
+/// The level of each stem in the CrateDecks skin (GU1 mockups decks.js and
+/// .stem-chip), in the deck's colour. With two decks, a bar barHeight tall
+/// whose top is barOffset above the middle of the stem's rail, as long along
+/// the rail as the level (inset from each end), at `opacity`. With four
+/// decks, a column columnWidth by columnHeight, columnLeft into the chip and
+/// centred in its height, on `columnTrack` and lit from the bottom.
+struct StemLevelStyle {
+    double barHeight = 0;
+    double barOffset = 0;
+    double opacity = 1;
+    double inset = 0;
+    double columnWidth = 0;
+    double columnHeight = 0;
+    double columnLeft = 0;
+    QColor columnTrack;
+
+    bool isValid() const {
+        return barHeight > 0 && columnWidth > 0 && columnHeight > 0 && columnTrack.isValid();
+    }
+    static StemLevelStyle fromVariables(const SkinVariables& variables);
+};
+
+/// Paints a stem's level over its rail, a widget of `size` as tall as the
+/// rail; `level` from 0 to 1.
+void paintStemRailLevel(QPainter* pPainter,
+        QSize size,
+        double level,
+        const QColor& colour,
+        const StemLevelStyle& style);
+
+/// Paints a stem's level in its chip, a widget of the chip's `size`.
+void paintStemChipLevel(QPainter* pPainter,
+        QSize size,
+        double level,
+        const QColor& colour,
+        const StemLevelStyle& style);
+
 /// Gives the faders and meters of a loaded CrateDecks skin their painters.
 /// Every WSliderComposed whose object name starts with "CrateFader" gets the
 /// scale and the filled handle; it shows as synced while its parent group's
 /// highlight is 1. Every one that starts with "CrateMeterVu" is drawn as a
-/// level meter, and "CrateMeterLane" as a toolbar lane; meters ignore the
-/// mouse. The colour of each is its QSS color.
+/// level meter, "CrateMeterLane" as a toolbar lane, "CrateMeterStem" as a
+/// stem's level over its rail and "CrateMeterChip" as one in its chip;
+/// meters ignore the mouse. The colour of each is its QSS color.
 void styleMixer(QWidget* pSkinRoot, const SkinVariables& variables);
 
 } // namespace crate

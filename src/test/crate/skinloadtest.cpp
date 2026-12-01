@@ -1352,8 +1352,11 @@ TEST_F(CrateSkinLoadTest, MetersIgnoreTheMouse) {
     }
     // Two channels and main with two decks, four and main with four, the
     // two toolbar lanes, and in the racks the 16 expanded samplers and the
-    // four mic and four aux inputs
-    EXPECT_EQ(2 + 2 + 4 + 2 + 2 + 16 + 4 + 4, meters);
+    // four mic and four aux inputs. Then the stems' levels: with two decks
+    // each deck has eight rails (one row of four, two rows of two) and the
+    // four chips of its cue row; with four decks each deck has two cue rows
+    // of four chips
+    EXPECT_EQ(2 + 2 + 4 + 2 + 2 + 16 + 4 + 4 + 2 * (8 + 4) + 4 * (2 * 4), meters);
 }
 
 /// The texts that `pLayout` shows, in its order, without blanks.

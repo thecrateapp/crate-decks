@@ -156,6 +156,9 @@ class StemJobs : public QObject {
   signals:
     void trackStateChanged(const QString& serverId, const QString& entityUid);
     void playlistsChanged(const QString& serverId);
+    /// A track's sidecar is in place: decks that hold the track can play its
+    /// stems (StemReload).
+    void stemsReady(const QString& sidecarPath);
 
   private:
     struct Job {
