@@ -36,6 +36,15 @@
 //   CRATE_DECKS_LIVE_URL, _EMAIL, _PASSWORD   the dev stack, as the live
 //                               suites (loopback or private address only)
 // LimitCheckAgreement also needs CRATE_DECKS_G4_LIMIT_CASES (limit_cases.py).
+//   CRATE_DECKS_DEMO_OUT      optional: writes one demo bundle per pair
+//                               (demo.json + mix.wav, schema decks-demo/1 for
+//                               the decks.cratemusic.app hero) from the first
+//                               variant's mix pass: the cropped main output,
+//                               each deck's channel with its gains divided
+//                               out, the trace and the played plan. The demo
+//                               wants a non-stems variant first (the default
+//                               v3): a stem-playing deck's main channel is
+//                               not the track's solo output.
 
 #include <gtest/gtest.h>
 
@@ -115,6 +124,7 @@
 #include "mixer/playermanager.h"
 #include "sources/audiosourcestereoproxy.h"
 #include "sources/soundsourceproxy.h"
+#include "test/crate/demobundle.h"
 #include "test/librarytest.h"
 #include "test/signalpathtest.h"
 #include "test/soundsourceproviderregistration.h"
@@ -1269,6 +1279,12 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
         variants.append(*variant);
     }
 
+    // The demo bundles of decks.cratemusic.app (Task 2 of the site plan)
+    const QString demoOut = qEnvironmentVariable("CRATE_DECKS_DEMO_OUT");
+    if (!demoOut.isEmpty()) {
+        ASSERT_TRUE(QDir().mkpath(demoOut));
+    }
+
     // Auto DJ's queue
     PlaylistDAO& playlistDao = internalCollection()->getPlaylistDAO();
     int autoDjPlaylistId = playlistDao.getPlaylistIdFromName(AUTODJ_TABLE);
@@ -1288,6 +1304,7 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
     // stems' levels and evidence
     QHash<QString, crate::StemAnalysis> analyses;
     QHash<QString, crate::StemEvidence> evidence;
+    QHash<QString, QString> camelotByUid;
     const QJsonArray pairArray = m_pairs.value(QStringLiteral("pairs")).toArray();
     for (const QJsonValue& value : pairArray) {
         const QJsonObject object = value.toObject();
@@ -1312,6 +1329,7 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
             ASSERT_TRUE(profileJson.has_value()) << uid.toStdString();
             const auto profile = crate::analysis::parseMixProfile(*profileJson);
             ASSERT_TRUE(profile.ok()) << profile.error().message.toStdString();
+            camelotByUid.insert(uid, profile.value().camelot);
             QList<std::pair<QString, QString>> copies{{uid, path}};
             if (anyStems) {
                 copies.append({uid + QStringLiteral("#stems"), stemCopyPath(uid, path)});
@@ -1359,6 +1377,9 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                 const QString runDir = QDir(m_outDir).filePath(
                         QStringLiteral("%1/%2").arg(pair.id, variant.name));
                 ASSERT_TRUE(QDir().mkpath(runDir));
+                // One demo bundle per pair: the first variant's mix pass
+                const bool exportDemo = !stems && !demoOut.isEmpty() &&
+                        variant.name == variants.constFirst().name;
                 engine.reset(!stems, variant.replayGain);
                 // The bass handoff needs the default EQ on (F6.C-PR3); in
                 // the stems pass the EQs are off, and the context is kept
@@ -1557,6 +1578,9 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                 std::vector<float> mix;
                 std::vector<float> outgoing;
                 std::vector<float> incoming;
+                // The demo's solo waveforms, captured in the mix pass so
+                // audio, curves and waveform come from the same render
+                std::vector<float> demoSolo[2];
                 QList<TraceRow> trace;
                 double nextTickMs = kTickMs;
                 double engineMs = nowMs;
@@ -1574,6 +1598,10 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                         engine.appendStem(1, &incoming);
                     } else {
                         engine.appendMain(&mix);
+                        if (exportDemo) {
+                            engine.appendStem(0, &demoSolo[0]);
+                            engine.appendStem(1, &demoSolo[1]);
+                        }
                     }
                     const crate::SmartMixDirector::State state = pDirectorRef->state();
                     // The main thread until the next callback: the 16 ms timer
@@ -1763,6 +1791,63 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                     }
                     traceOut << ',' << row.vocalsPresent[0] << ',' << row.vocalsPresent[1] << ','
                              << row.bassPresent[0] << ',' << row.bassPresent[1] << '\n';
+                }
+
+                if (exportDemo) {
+                    // What the site shows and plays: this pass's main output,
+                    // solo channels, trace and played plan, on the kept
+                    // window's clock
+                    crate::test::DemoInput demo;
+                    demo.id = pair.outgoingUid + QLatin1Char('-') + pair.incomingUid;
+                    demo.mode = crate::toString(played ? played->mode : asked->mode);
+                    demo.sampleRate = kSampleRate;
+                    demo.startS = (startedMs - keptFromMs) / 1000.0;
+                    demo.endS = (endedMs.value_or(outgoingStoppedMs.value_or(nowMs)) - keptFromMs) /
+                            1000.0;
+                    demo.entryS = demo.startS;
+                    for (const TraceRow& row : std::as_const(trace)) {
+                        if (row.play[1] > 0.0) {
+                            demo.entryS = (row.tMs - keptFromMs) / 1000.0;
+                            break;
+                        }
+                    }
+                    if (played && played->hasBassHandoff()) {
+                        demo.bassHandoffS = demo.startS +
+                                played->handoffProgress * played->durationMs / 1000.0;
+                    }
+                    const auto trackInfo = [&](const QString& uid) {
+                        crate::test::DemoTrackInfo info;
+                        const TrackPointer pTrack = tracks.value(uid);
+                        if (pTrack) {
+                            info.title = pTrack->getTitle();
+                            info.artist = pTrack->getArtist();
+                            info.bpm = pTrack->getBpm();
+                        }
+                        info.camelot = camelotByUid.value(uid);
+                        return info;
+                    };
+                    demo.outgoing = trackInfo(pair.outgoingUid);
+                    demo.incoming = trackInfo(pair.incomingUid);
+                    for (const TraceRow& row : std::as_const(trace)) {
+                        if (row.tMs < keptFromMs || row.tMs > keepToMs + kBufferMs) {
+                            continue;
+                        }
+                        crate::test::DemoTraceRow demoRow;
+                        demoRow.tS = (row.tMs - keptFromMs) / 1000.0;
+                        for (int index = 0; index < 2; ++index) {
+                            demoRow.gain[index] = row.appliedGain[index];
+                            demoRow.lowDb[index] = row.lowCutDb[index];
+                        }
+                        demoRow.xfader = row.crossfader;
+                        demo.trace.append(demoRow);
+                    }
+                    demo.mix = crop(mix);
+                    demo.solo[0] = crop(demoSolo[0]);
+                    demo.solo[1] = crop(demoSolo[1]);
+                    EXPECT_TRUE(crate::test::writeDemoBundle(
+                            QDir(demoOut).filePath(demo.id), demo))
+                            << pair.id.toStdString();
+                    measure("demo bundle " + demo.id.toStdString());
                 }
 
                 QJsonArray eventArray;
