@@ -1,5 +1,7 @@
 #include "crate/stems/appstemseparator.h"
 
+#include <utility>
+
 #include "crate/inference/modelstore.h"
 #include "util/logger.h"
 
@@ -63,73 +65,198 @@ void AppStemSeparator::separate(const TrackPointer& pTrack,
         request.finished(false, QStringLiteral("ONNX Runtime does not load on this computer"));
         return;
     }
-    if (!modelPath().isEmpty()) {
+    if (m_pSeparator) {
+        // The model and the provider were settled by the first separation
         run(std::move(request));
         return;
     }
-    if (m_declined || !m_options.pModels) {
+    const bool needModel = modelPath().isEmpty();
+    if (needModel && (m_declined || !m_options.pModels)) {
         request.finished(false, QStringLiteral("No separation model"));
         return;
     }
-    m_waiting = std::move(request);
-    if (m_asking || m_options.pModels->isDownloading(kHtdemucsModel)) {
+    const QString gpu = gpuDownload();
+    if (!needModel && gpu.isEmpty()) {
+        run(std::move(request));
         return;
     }
-    qint64 bytes = 0;
-    for (const ModelManifestEntry& entry : m_options.pModels->manifest()) {
-        if (entry.name == kHtdemucsModel) {
-            bytes = entry.size;
-        }
+    m_waiting = std::move(request);
+    if (m_asking || !m_downloading.isEmpty()) {
+        return;
+    }
+    QStringList downloads;
+    if (needModel) {
+        downloads.append(kHtdemucsModel);
+    }
+    if (!gpu.isEmpty()) {
+        downloads.append(gpu);
+    }
+    // CUDA's provider library comes without a question when the system has
+    // CUDA (Diego, 2026-11-30); the model and DirectML.dll only after one
+    const bool askForGpu = gpu == kDirectMlModel;
+    if (!needModel && !askForGpu) {
+        startDownloads(downloads);
+        return;
+    }
+    DownloadQuestion question;
+    question.modelBytes = needModel ? downloadSize(kHtdemucsModel) : 0;
+    if (askForGpu) {
+        question.gpuProvider = inferenceProviderName(InferenceProvider::DirectMl);
+        question.gpuBytes = downloadSize(gpu);
     }
     m_asking = true;
-    const auto answer = [this](bool accepted) {
+    const auto answer = [this, needModel, downloads](bool accepted) {
         m_asking = false;
-        if (!accepted) {
-            m_declined = true;
-            if (m_waiting) {
-                const auto finished = std::move(m_waiting->finished);
-                m_waiting.reset();
-                finished(false, QStringLiteral("The separation model was not downloaded"));
-            }
+        if (accepted) {
+            startDownloads(downloads);
             return;
         }
-        kLogger.info() << "Downloading the separation model";
-        m_options.pModels->download(kHtdemucsModel);
+        if (needModel) {
+            m_declined = true;
+            failWaiting(QStringLiteral("The separation model was not downloaded"));
+            return;
+        }
+        kLogger.info() << "The GPU provider library was declined: separating on the CPU";
+        m_gpuDecided = true;
+        runWaiting();
     };
     if (m_options.confirmDownload) {
-        m_options.confirmDownload(bytes, answer);
+        m_options.confirmDownload(question, answer);
     } else {
         // Nobody to ask: never download silently
         answer(false);
     }
 }
 
+qint64 AppStemSeparator::downloadSize(const QString& name) const {
+    if (!m_options.pModels) {
+        return 0;
+    }
+    for (const ModelManifestEntry& entry : m_options.pModels->manifest()) {
+        if (entry.name == name) {
+            // What comes over the network: the compressed member of an
+            // archive
+            return entry.archiveMember ? entry.archiveMember->compressedSize : entry.size;
+        }
+    }
+    return 0;
+}
+
+void AppStemSeparator::startDownloads(const QStringList& names) {
+    m_downloading = names;
+    for (const QString& name : names) {
+        kLogger.info() << "Downloading" << name;
+        m_options.pModels->download(name);
+    }
+}
+
 void AppStemSeparator::onModelDownloaded(
         const QString& name, const QString& path, const QString& error) {
-    if (name != kHtdemucsModel || !m_waiting) {
+    if (!m_downloading.removeOne(name)) {
+        return;
+    }
+    if (name == kHtdemucsModel) {
+        if (path.isEmpty()) {
+            kLogger.warning() << "Cannot download the separation model:" << error;
+            m_modelError = error;
+        }
+    } else {
+        m_gpuDecided = true;
+        if (path.isEmpty()) {
+            kLogger.warning() << "Cannot download" << name << ", separating on the CPU:" << error;
+        } else if (m_pRuntime) {
+            // Detect the provider again, with its library there
+            m_pRuntime->forgetProviders();
+        }
+    }
+    if (!m_downloading.isEmpty()) {
+        return;
+    }
+    if (!m_modelError.isEmpty()) {
+        const QString modelError = std::exchange(m_modelError, QString());
+        failWaiting(modelError);
+        return;
+    }
+    runWaiting();
+}
+
+void AppStemSeparator::runWaiting() {
+    if (!m_waiting) {
         return;
     }
     Request request = std::move(*m_waiting);
     m_waiting.reset();
-    if (path.isEmpty()) {
-        kLogger.warning() << "Cannot download the separation model:" << error;
-        request.finished(false, error);
-        return;
-    }
     run(std::move(request));
 }
 
-InferenceProvider AppStemSeparator::provider() const {
+void AppStemSeparator::failWaiting(const QString& error) {
+    if (!m_waiting) {
+        return;
+    }
+    const auto finished = std::move(m_waiting->finished);
+    m_waiting.reset();
+    finished(false, error);
+}
+
+InferenceRuntime* AppStemSeparator::runtime() {
+    if (!m_pRuntime) {
+        InferenceRuntime::Options options;
+        if (m_options.pModels) {
+            // Where the ModelStore puts the GPU provider libraries
+            options.providerLibraryDirectory = m_options.pModels->modelsDirectory();
+        }
+        m_pRuntime = std::make_unique<InferenceRuntime>(options);
+    }
+    return m_pRuntime.get();
+}
+
+InferenceProviderStatus AppStemSeparator::providerStatus(InferenceProvider provider) {
+    if (m_options.providerStatus) {
+        return m_options.providerStatus(provider);
+    }
+    return runtime()->providerStatus(provider);
+}
+
+QString AppStemSeparator::gpuDownload() {
+    if (m_gpuDecided || !m_options.pModels || (m_options.useGpu && !m_options.useGpu())) {
+        return QString();
+    }
+    const QList<InferenceProvider> gpus = {
+            InferenceProvider::Cuda,
+            InferenceProvider::DirectMl,
+            InferenceProvider::CoreMl,
+            InferenceProvider::WebGpu,
+    };
+    QString download;
+    for (const InferenceProvider gpu : gpus) {
+        const InferenceProviderStatus status = providerStatus(gpu);
+        if (status.available) {
+            // A GPU runs without anything more
+            return QString();
+        }
+        if (download.isEmpty() && !status.download.isEmpty() && downloadSize(status.download) > 0) {
+            download = status.download;
+        }
+    }
+    if (download.isEmpty()) {
+        m_gpuDecided = true;
+    }
+    return download;
+}
+
+InferenceProvider AppStemSeparator::provider() {
     if (m_options.useGpu && !m_options.useGpu()) {
         return InferenceProvider::Cpu;
     }
-    if (!m_pRuntime) {
-        return InferenceProvider::Cpu;
-    }
-    const QList<InferenceProvider> providers = m_pRuntime->availableProviders();
-    for (const InferenceProvider provider : providers) {
-        if (provider != InferenceProvider::Cpu) {
-            return provider;
+    const QList<InferenceProvider> gpus = {
+            InferenceProvider::Cuda,
+            InferenceProvider::DirectMl,
+            InferenceProvider::CoreMl,
+            InferenceProvider::WebGpu,
+    };
+    for (const InferenceProvider gpu : gpus) {
+        if (providerStatus(gpu).available) {
+            return gpu;
         }
     }
     return InferenceProvider::Cpu;
@@ -137,13 +264,10 @@ InferenceProvider AppStemSeparator::provider() const {
 
 void AppStemSeparator::run(Request request) {
     if (!m_pSeparator) {
-        if (!m_options.modelFactory && !m_pRuntime) {
-            m_pRuntime = std::make_unique<InferenceRuntime>();
-        }
         const QString path = modelPath();
         const InferenceProvider preferred = provider();
         auto factory = m_options.modelFactory;
-        InferenceRuntime* pRuntime = m_pRuntime.get();
+        InferenceRuntime* pRuntime = factory ? nullptr : runtime();
         m_pSeparator = std::make_unique<StemSeparator>(
                 [factory, pRuntime, path, preferred](QString* pError) {
                     if (factory) {

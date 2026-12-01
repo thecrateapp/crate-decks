@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <memory>
@@ -32,6 +33,37 @@ ModelManifestEntry entryFor(const QByteArray& content,
     entry.sha256 = QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex();
     entry.size = content.size();
     return entry;
+}
+
+/// A ZIP-like archive (a NuGet package) with `member` deflated at
+/// `dataOffset`, and its manifest entry (ST4.PR4).
+struct Archive {
+    QByteArray bytes;
+    ModelManifestEntry entry;
+};
+
+Archive archiveWith(const QByteArray& member, qint64 dataOffset = 1000) {
+    // qCompress() is zlib: a 4-byte length, a 2-byte header, the raw deflate
+    // stream and a 4-byte checksum. A ZIP member is the raw stream.
+    const QByteArray deflated = qCompress(member, 9).mid(6).chopped(4);
+    Archive archive;
+    archive.bytes = QByteArray(dataOffset, 'z') + deflated + QByteArray(500, 'c');
+    archive.entry.name = QStringLiteral("directml");
+    archive.entry.version = QStringLiteral("1.15.4");
+    archive.entry.url = QUrl(QStringLiteral(
+            "https://nuget.crate.test/microsoft.ai.directml.nupkg"));
+    archive.entry.fileName = QStringLiteral("DirectML.dll");
+    archive.entry.sha256 = QCryptographicHash::hash(member, QCryptographicHash::Sha256).toHex();
+    archive.entry.size = member.size();
+    archive.entry.archiveMember = crate::ModelArchiveMember{dataOffset, deflated.size()};
+    return archive;
+}
+
+/// The 206 answer of `archive` to a request for its bytes [first, last].
+FakeReply::Headers contentRange(const Archive& archive, qint64 first, qint64 last) {
+    return {{"Content-Range",
+            QByteArray("bytes ") + QByteArray::number(first) + '-' + QByteArray::number(last) +
+                    '/' + QByteArray::number(archive.bytes.size())}};
 }
 
 QByteArray readFile(const QString& path) {
@@ -159,6 +191,102 @@ TEST_F(ModelStoreTest, ResumesAPartialDownload) {
     EXPECT_EQ(result[1].toString(), pStore->installedPath(entry.name));
 }
 
+// ST4.PR4: GPU provider libraries come from inside Microsoft's NuGet
+// packages: only the compressed bytes of the one file, inflated and checked.
+TEST_F(ModelStoreTest, InstallsAFileFromInsideAnArchive) {
+    const QByteArray library = QByteArray("MZ a DirectML library ").repeated(200);
+    const Archive archive = archiveWith(library);
+    const ModelManifestEntry& entry = archive.entry;
+    const qint64 first = entry.archiveMember->dataOffset;
+    const qint64 last = first + entry.archiveMember->compressedSize - 1;
+    auto pStore = makeStore({entry});
+    QSignalSpy finished(pStore.get(), &ModelStore::downloadFinished);
+
+    pStore->download(entry.name);
+
+    ASSERT_EQ(1, m_network.sent.size());
+    EXPECT_EQ(QByteArray("bytes=") + QByteArray::number(first) + '-' + QByteArray::number(last),
+            m_network.last().request.rawHeader("Range"));
+    m_network.last().pReply->respond(206,
+            archive.bytes.mid(first, last - first + 1),
+            contentRange(archive, first, last));
+    const QList<QVariant> result = waitForFinished(&finished);
+    EXPECT_TRUE(result[2].toString().isEmpty()) << result[2].toString().toStdString();
+    // Under the exact name its loader looks for
+    EXPECT_EQ(QDir(pStore->modelsDirectory()).filePath(QStringLiteral("DirectML.dll")),
+            result[1].toString());
+    EXPECT_EQ(library, readFile(result[1].toString()));
+    EXPECT_EQ(result[1].toString(), pStore->installedPath(entry.name));
+    // Only the file stays
+    EXPECT_EQ(QStringList{QStringLiteral("DirectML.dll")},
+            QDir(pStore->modelsDirectory()).entryList(QDir::Files));
+}
+
+TEST_F(ModelStoreTest, RejectsAnArchiveMemberWhoseHashDiffers) {
+    Archive archive = archiveWith(QByteArray("MZ a DirectML library ").repeated(200));
+    archive.entry.sha256 = QByteArray(64, 'a');
+    const ModelManifestEntry& entry = archive.entry;
+    const qint64 first = entry.archiveMember->dataOffset;
+    const qint64 last = first + entry.archiveMember->compressedSize - 1;
+    auto pStore = makeStore({entry});
+    QSignalSpy finished(pStore.get(), &ModelStore::downloadFinished);
+
+    pStore->download(entry.name);
+    m_network.last().pReply->respond(206,
+            archive.bytes.mid(first, last - first + 1),
+            contentRange(archive, first, last));
+
+    const QList<QVariant> result = waitForFinished(&finished);
+    EXPECT_FALSE(result[2].toString().isEmpty());
+    EXPECT_TRUE(pStore->installedPath(entry.name).isEmpty());
+    EXPECT_TRUE(QDir(pStore->modelsDirectory()).entryList(QDir::Files).isEmpty());
+}
+
+TEST_F(ModelStoreTest, ResumesAnArchiveMember) {
+    const QByteArray library = QByteArray("MZ a DirectML library ").repeated(200);
+    const Archive archive = archiveWith(library);
+    const ModelManifestEntry& entry = archive.entry;
+    const qint64 first = entry.archiveMember->dataOffset;
+    const qint64 last = first + entry.archiveMember->compressedSize - 1;
+    const qint64 half = entry.archiveMember->compressedSize / 2;
+    auto pStore = makeStore({entry});
+    QSignalSpy finished(pStore.get(), &ModelStore::downloadFinished);
+
+    // The transfer breaks after half of the member
+    pStore->download(entry.name);
+    m_network.last().pReply->respondHeaders(206, contentRange(archive, first, last));
+    m_network.last().pReply->sendBody(archive.bytes.mid(first, half));
+    m_network.last().pReply->breakOff();
+    const QList<QVariant> broken = waitForFinished(&finished);
+    EXPECT_FALSE(broken[2].toString().isEmpty());
+
+    pStore->download(entry.name);
+    EXPECT_EQ(QByteArray("bytes=") + QByteArray::number(first + half) + '-' +
+                    QByteArray::number(last),
+            m_network.last().request.rawHeader("Range"));
+    m_network.last().pReply->respond(206,
+            archive.bytes.mid(first + half, last - first - half + 1),
+            contentRange(archive, first + half, last));
+
+    const QList<QVariant> result = waitForFinished(&finished);
+    EXPECT_TRUE(result[2].toString().isEmpty()) << result[2].toString().toStdString();
+    EXPECT_EQ(library, readFile(result[1].toString()));
+}
+
+TEST_F(ModelStoreTest, RefusesTheWholeArchiveForAMember) {
+    const Archive archive = archiveWith(QByteArray("MZ a DirectML library ").repeated(200));
+    auto pStore = makeStore({archive.entry});
+    QSignalSpy finished(pStore.get(), &ModelStore::downloadFinished);
+
+    // The server ignores the Range: hundreds of MB of the package would come
+    pStore->download(archive.entry.name);
+    m_network.last().pReply->respond(200, archive.bytes);
+
+    const QList<QVariant> result = waitForFinished(&finished);
+    EXPECT_FALSE(result[2].toString().isEmpty());
+    EXPECT_TRUE(pStore->installedPath(archive.entry.name).isEmpty());
+}
+
 TEST_F(ModelStoreTest, StartsOverWhenTheServerIgnoresTheRange) {
     const ModelManifestEntry entry = entryFor(kModel);
     auto pStore = makeStore({entry});
@@ -272,7 +400,7 @@ TEST_F(ModelStoreTest, KeepsThePartialFileWhenCancelled) {
 // Decks, pinned by its address, SHA-256 and size.
 TEST_F(ModelStoreTest, BuiltInManifestPinsTheHtdemucsRelease) {
     const QList<ModelManifestEntry> manifest = ModelStore::builtInManifest();
-    ASSERT_EQ(1, manifest.size());
+    ASSERT_FALSE(manifest.isEmpty());
     const ModelManifestEntry& entry = manifest.first();
     EXPECT_EQ(QStringLiteral("htdemucs-onnx"), entry.name);
     EXPECT_EQ(QStringLiteral("1"), entry.version);
@@ -284,4 +412,26 @@ TEST_F(ModelStoreTest, BuiltInManifestPinsTheHtdemucsRelease) {
             entry.sha256);
     EXPECT_EQ(174273757, entry.size);
     EXPECT_EQ(crate::kHtdemucsModel, entry.name);
+}
+
+// ST4.PR4: the GPU provider libraries that the packages download, never
+// bundle, from Microsoft's NuGet packages.
+TEST_F(ModelStoreTest, BuiltInManifestPinsTheGpuProviderLibraries) {
+    const QList<ModelManifestEntry> manifest = ModelStore::builtInManifest();
+    QStringList names;
+    for (const ModelManifestEntry& entry : manifest) {
+        names.append(entry.name);
+        if (entry.name == crate::kHtdemucsModel) {
+            continue;
+        }
+        ASSERT_TRUE(entry.archiveMember.has_value()) << entry.name.toStdString();
+        EXPECT_EQ(QStringLiteral("api.nuget.org"), entry.url.host());
+        EXPECT_GT(entry.archiveMember->compressedSize, 0);
+    }
+#if defined(Q_OS_LINUX)
+    EXPECT_TRUE(names.contains(crate::kCudaProviderModel));
+#elif defined(Q_OS_WIN)
+    EXPECT_TRUE(names.contains(crate::kDirectMlModel));
+#endif
+    EXPECT_EQ(QSet<QString>(names.begin(), names.end()).size(), names.size());
 }

@@ -278,7 +278,13 @@ class CrateServerFeature : public LibraryFeature {
     void startStems(const QString& serverId);
     /// Asks before downloading the tracks of a Smart Mix playlist.
     /// Asks before downloading the separation model, with its size.
-    void confirmModelDownload(qint64 bytes, std::function<void(bool)> answer);
+    /// Asks to download the separation model (`modelBytes`, 0 when it is
+    /// installed) and the GPU provider library `gpuProvider` (`gpuBytes`, 0
+    /// for none), in one dialog (ST4.PR4).
+    void confirmModelDownload(qint64 modelBytes,
+            const QString& gpuProvider,
+            qint64 gpuBytes,
+            std::function<void(bool)> answer);
     /// Asks whether to play the deck `group` with less downloaded ahead than
     /// the playback rules want (plan F4b.PR3), and plays it if so.
     void confirmProgressivePlay(const QString& group);

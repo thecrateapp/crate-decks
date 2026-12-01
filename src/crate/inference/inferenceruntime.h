@@ -19,9 +19,12 @@ namespace crate {
 enum class InferenceProvider {
     Cpu,
     /// NVIDIA on Linux and Windows. Needs the user's CUDA and cuDNN
-    /// libraries, which are never bundled.
+    /// libraries, which are never bundled. The Linux packages download
+    /// ONNX Runtime's CUDA provider library when the system has them
+    /// (ST4.PR4).
     Cuda,
-    /// Windows.
+    /// Windows, with the DirectML build of ONNX Runtime and DirectML.dll,
+    /// which the MSI downloads after a question (ST4.PR4).
     DirectMl,
     /// macOS.
     CoreMl,
@@ -65,6 +68,9 @@ struct InferenceProviderStatus {
     /// Why it is not available, for the preferences and the log; empty if
     /// it is.
     QString reason;
+    /// When a download would make it available, the ModelStore name of that
+    /// download (kCudaProviderModel, kDirectMlModel); empty otherwise.
+    QString download;
 };
 
 /// A float tensor for InferenceSession::run(). It does not own its data,
@@ -98,6 +104,12 @@ class InferenceSystem {
     /// libonnxruntime_providers_cuda.so) is installed next to the ONNX
     /// Runtime library, where ONNX Runtime loads it from.
     virtual bool hasProviderLibrary(const QString& fileName) const;
+    /// Whether the file `path` exists: a downloaded provider library.
+    virtual bool hasFile(const QString& path) const;
+    /// Loads the library at `path` for the rest of the process, so that
+    /// ONNX Runtime finds it loaded: DirectML.dll, downloaded to Decks'
+    /// data folder. If not, `pError` gets the reason.
+    virtual bool loadLibrary(const QString& path, QString* pError) const;
     /// Free memory of the GPU `deviceId` of `provider`, in bytes, or nullopt
     /// if it cannot be measured. CUDA asks NVML, which comes with the NVIDIA
     /// driver.
@@ -112,7 +124,9 @@ struct InferenceOptions {
     /// The GPU that GPU providers use.
     int deviceId = 0;
     /// Where optional provider libraries downloaded at run time live: the
-    /// WebGPU plugin. Empty for none.
+    /// CUDA provider library (Linux), DirectML.dll (Windows) and the WebGPU
+    /// plugin; the ModelStore's models directory in the application. Empty
+    /// for none.
     QString providerLibraryDirectory;
 };
 
@@ -162,6 +176,9 @@ class InferenceRuntime {
     /// Runtime does not load.
     QList<Provider> availableProviders() const;
     InferenceProviderStatus providerStatus(Provider provider) const;
+    /// Forgets what was detected, so that the next call detects again:
+    /// after a provider library was downloaded.
+    void forgetProviders();
     /// How createSession() runs graphs on `provider`.
     InferenceSessionConfig sessionConfig(Provider provider) const;
 

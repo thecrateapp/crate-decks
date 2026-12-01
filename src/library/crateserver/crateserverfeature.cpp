@@ -1048,8 +1048,12 @@ void CrateServerFeature::startLoading() {
     local.useGpu = [pPreferences] {
         return pPreferences->stemsOnGpu();
     };
-    local.confirmDownload = [this](qint64 bytes, std::function<void(bool)> answer) {
-        confirmModelDownload(bytes, std::move(answer));
+    local.confirmDownload = [this](const AppStemSeparator::DownloadQuestion& question,
+                                    std::function<void(bool)> answer) {
+        confirmModelDownload(question.modelBytes,
+                question.gpuProvider,
+                question.gpuBytes,
+                std::move(answer));
     };
     m_pLocalSeparator = std::make_unique<AppStemSeparator>(std::move(local));
     stems.pSeparator = m_pLocalSeparator.get();
@@ -1982,17 +1986,43 @@ void CrateServerFeature::confirmSmartMixDownload(const QString& serverId,
     openConfirmation(createConfirmation(confirmation), std::move(answer));
 }
 
-void CrateServerFeature::confirmModelDownload(qint64 bytes, std::function<void(bool)> answer) {
+void CrateServerFeature::confirmModelDownload(qint64 modelBytes,
+        const QString& gpuProvider,
+        qint64 gpuBytes,
+        std::function<void(bool)> answer) {
     Confirmation confirmation;
     confirmation.context = tr("Stems");
-    //: Asked the first time Decks separates a track into stems on this computer
-    confirmation.title = tr("Download the separation model?");
-    confirmation.text = tr(
-            "Separating stems on this computer needs the separation model, %1. "
-            "Download it now?")
-                                .arg(QLocale().formattedDataSize(bytes));
+    const QLocale locale;
+    if (modelBytes > 0 && gpuBytes > 0) {
+        //: Asked the first time Decks separates a track into stems on this
+        //: computer, when it can also separate on the GPU. %3 is "DirectML".
+        confirmation.title = tr("Download the separation model?");
+        confirmation.text = tr(
+                "Separating stems on this computer needs the separation model, %1. "
+                "With %3, %2, the GPU separates them faster. Download both now?")
+                                    .arg(locale.formattedDataSize(modelBytes),
+                                            locale.formattedDataSize(gpuBytes),
+                                            gpuProvider);
+        confirmation.cancel = tr("Not now");
+    } else if (gpuBytes > 0) {
+        //: Asked the first time Decks separates stems when the model is there
+        //: and the GPU could separate them. %1 is "DirectML".
+        confirmation.title = tr("Separate stems on the GPU?");
+        confirmation.text = tr(
+                "With %1, %2, the GPU separates stems faster than the CPU. "
+                "Download it now?")
+                                    .arg(gpuProvider, locale.formattedDataSize(gpuBytes));
+        confirmation.cancel = tr("Use the CPU");
+    } else {
+        //: Asked the first time Decks separates a track into stems on this computer
+        confirmation.title = tr("Download the separation model?");
+        confirmation.text = tr(
+                "Separating stems on this computer needs the separation model, %1. "
+                "Download it now?")
+                                    .arg(locale.formattedDataSize(modelBytes));
+        confirmation.cancel = tr("Not now");
+    }
     confirmation.action = tr("Download");
-    confirmation.cancel = tr("Not now");
     openConfirmation(createConfirmation(confirmation), std::move(answer));
 }
 

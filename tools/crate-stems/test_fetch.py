@@ -26,9 +26,9 @@ def test_model_comes_from_decks_manifest():
 
 
 def test_every_platform_has_a_pinned_package():
-    for platform, (version, library) in fetch_onnxruntime.PLATFORMS.items():
-        assert version in fetch_onnxruntime.PACKAGES, platform
-        assert "onnxruntime" in library
+    for platform, (package, libraries) in fetch_onnxruntime.PLATFORMS.items():
+        assert package in fetch_onnxruntime.PACKAGES, platform
+        assert all("onnxruntime" in library for library in libraries)
     # The DMGs of both architectures, the MSI, the AppImage and the .deb
     assert set(fetch_onnxruntime.PLATFORMS) == {
         "linux-x64",
@@ -38,7 +38,15 @@ def test_every_platform_has_a_pinned_package():
     }
 
 
-def write_package(path, platform, library):
+def test_linux_has_the_provider_bridge_and_windows_directml():
+    # ST4.PR4: Linux registers the downloaded CUDA provider through it
+    _, libraries = fetch_onnxruntime.PLATFORMS["linux-x64"]
+    assert "libonnxruntime_providers_shared.so" in libraries
+    (package_id, _), _ = fetch_onnxruntime.PLATFORMS["win-x64"]
+    assert package_id == "microsoft.ml.onnxruntime.directml"
+
+
+def write_package(path, platform, libraries):
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(
             "build/native/include/onnxruntime_c_api.h", "// C API"
@@ -46,7 +54,10 @@ def write_package(path, platform, library):
         archive.writestr(
             "build/native/include/onnxruntime_cxx_api.h", "// C++ API"
         )
-        archive.writestr(f"runtimes/{platform}/native/{library}", b"\x7fELF")
+        for library in libraries:
+            archive.writestr(
+                f"runtimes/{platform}/native/{library}", b"\x7fELF"
+            )
         archive.writestr("runtimes/other/native/unrelated.so", b"other")
         archive.writestr("LICENSE", "MIT License")
         archive.writestr("ThirdPartyNotices.txt", "notices")
@@ -54,7 +65,11 @@ def write_package(path, platform, library):
 
 def test_lays_out_the_package_as_onnxruntime_root(tmp_path):
     package = tmp_path / "ort.nupkg"
-    write_package(package, "linux-x64", "libonnxruntime.so")
+    write_package(
+        package,
+        "linux-x64",
+        ["libonnxruntime.so", "libonnxruntime_providers_shared.so"],
+    )
     dest = tmp_path / "root"
 
     fetch_onnxruntime.extract(str(package), "linux-x64", str(dest))
@@ -63,14 +78,17 @@ def test_lays_out_the_package_as_onnxruntime_root(tmp_path):
         "onnxruntime_c_api.h",
         "onnxruntime_cxx_api.h",
     ]
-    assert os.listdir(dest / "lib") == ["libonnxruntime.so"]
+    assert sorted(os.listdir(dest / "lib")) == [
+        "libonnxruntime.so",
+        "libonnxruntime_providers_shared.so",
+    ]
     assert (dest / "LICENSE").read_text() == "MIT License"
     assert (dest / "ThirdPartyNotices.txt").exists()
 
 
 def test_fails_when_the_platform_is_missing(tmp_path):
     package = tmp_path / "ort.nupkg"
-    write_package(package, "linux-x64", "libonnxruntime.so")
+    write_package(package, "linux-x64", ["libonnxruntime.so"])
 
     with pytest.raises(SystemExit):
         fetch_onnxruntime.extract(
