@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 
+#include "control/controlobject.h"
 #include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
 #include "controllers/keyboard/keyboardeventfilter.h"
@@ -70,6 +71,7 @@
 #include "crate/writeback/crateplaylistedit.h"
 #include "crate/writeback/crateratings.h"
 #include "crate/writeback/historyreporter.h"
+#include "engine/engine.h"
 #include "library/crateserver/crateservertrackmodel.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
@@ -913,6 +915,13 @@ void CrateServerFeature::startLoading() {
             pHistory->noteTransition(pIncoming, transitionSource);
         }
     };
+    // A deck plays its track's stems once it loaded the track's sidecar
+    // (ST6.PR1): only then may the local refinement add stem actions, which
+    // the director plays (ST6.PR2)
+    const auto deckPlaysStems = [](const QString& group) {
+        return ControlObject::get(ConfigKey(group, QStringLiteral("stem_count"))) >=
+                mixxx::kMaxSupportedStems;
+    };
     // Both play the decks: without their tracks there is no Smart Mix
     if (PlayerInfo* const pPlayerInfo = m_dependencies.pPlayerInfo) {
         AutoDJSmartMixAdapter::Options smartMix;
@@ -927,6 +936,7 @@ void CrateServerFeature::startLoading() {
         smartMix.defaultEqOn = defaultEqOn;
         smartMix.pSetHistory = m_pSetHistory.get();
         smartMix.pStemEvidence = m_pStemEvidence.get();
+        smartMix.deckPlaysStems = deckPlaysStems;
         smartMix.transitionStarted = transitionStarted;
         m_pSmartMix = std::make_unique<AutoDJSmartMixAdapter>(std::move(smartMix));
         SmartMixAssist::Options assist;
@@ -938,6 +948,7 @@ void CrateServerFeature::startLoading() {
         assist.defaultEqOn = defaultEqOn;
         assist.pSetHistory = m_pSetHistory.get();
         assist.pStemEvidence = m_pStemEvidence.get();
+        assist.deckPlaysStems = deckPlaysStems;
         assist.transitionStarted = transitionStarted;
         m_pAssist = std::make_unique<SmartMixAssist>(std::move(assist));
     }

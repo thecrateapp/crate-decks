@@ -77,7 +77,11 @@ struct SmartMixDirectorOptions {
 ///   lands on the plan whatever the buffer size (G4 finding 2); a late start
 ///   jumps it to where it would be. The transition follows the wall clock;
 ///   the crossfader, the pregains and the bass EQs follow the plan's curve,
-///   gains and bass handoff. With ReplayGain on and data for both tracks,
+///   gains and bass handoff, and the stems follow the plan's stem actions
+///   (STEM-D10) on decks that play stems: the outgoing vocals fade out over
+///   the start of the overlap, the incoming deck plays its drums alone until
+///   the bass handoff, and the bass handoff swaps the bass stems instead of
+///   cutting the low EQs. With ReplayGain on and data for both tracks,
 ///   the incoming deck stages only the residual of the plan's gain
 ///   (curves::incomingStagingDb(), G4 finding 3).
 /// - Completed: the outgoing deck is stopped and the mixer is left on the
@@ -86,7 +90,8 @@ struct SmartMixDirectorOptions {
 ///   fallbackReason) is played the same way and ends in FellBack.
 /// - Cancelled: a deck stopped or loaded another track, the outgoing deck
 ///   looped or jumped back, the cue never came, or cancel() was called. The
-///   director puts the EQs and pregains it moved back and leaves the rest.
+///   director puts the EQs, pregains and stem volumes it moved back and
+///   leaves the rest.
 class SmartMixDirector : public QObject {
     Q_OBJECT
   public:
@@ -138,6 +143,9 @@ class SmartMixDirector : public QObject {
         /// incoming deck's staging that left.
         std::optional<double> replayGainDifferenceDb;
         double incomingStagingDb = 0.0;
+        /// The plan's stem actions the decks played: those whose decks had
+        /// stems when the director prepared them (STEM-D10).
+        TransitionPlan::StemActions stemActions;
         QList<ConfigKey> overridden;
     };
 
@@ -257,6 +265,7 @@ class SmartMixDirector : public QObject {
     void startIncoming(double nowMs);
     void stepRunning(double nowMs);
     void applyMix(double progress);
+    void applyStems(double progress);
     void complete();
     void finish(State state, const QString& reason);
     void restoreDecks();

@@ -102,16 +102,21 @@ double transitionGain(Role role, double progress, double gainDb, bool djBlendCur
     return equalPowerGain * stagingFactor(role, safe, stagingGain(gainDb));
 }
 
-double bassCutDb(Role role, double progress, double handoffProgress) {
+double swapProgress(double progress, double centreProgress) {
     const double center = std::clamp(
-            handoffProgress, kBassSwapFraction / 2.0, 1.0 - kBassSwapFraction / 2.0);
+            centreProgress, kBassSwapFraction / 2.0, 1.0 - kBassSwapFraction / 2.0);
     const double position = (progress - (center - kBassSwapFraction / 2.0)) / kBassSwapFraction;
-    double swapped = 0.0;
     if (position >= 1.0) {
-        swapped = 1.0;
-    } else if (position > 0.0) {
-        swapped = 0.5 - 0.5 * std::cos(std::numbers::pi * position);
+        return 1.0;
     }
+    if (position > 0.0) {
+        return 0.5 - 0.5 * std::cos(std::numbers::pi * position);
+    }
+    return 0.0;
+}
+
+double bassCutDb(Role role, double progress, double handoffProgress) {
+    const double swapped = swapProgress(progress, handoffProgress);
     return role == Role::Incoming ? kBassCutDb * (1.0 - swapped) : kBassCutDb * swapped;
 }
 

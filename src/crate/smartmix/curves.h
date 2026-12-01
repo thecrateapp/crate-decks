@@ -74,6 +74,12 @@ double transitionGain(Role role, double progress, double gainDb, bool djBlendCur
 /// the transition centred on `handoffProgress`, along half a cosine: the
 /// incoming deck starts at kBassCutDb and the outgoing one ends there.
 double bassCutDb(Role role, double progress, double handoffProgress);
+
+/// The swap of the bass handoff at `progress`, from 0 to 1 along half a
+/// cosine over kBassSwapFraction of the transition centred on
+/// `centreProgress` (kept that fraction's half inside the transition):
+/// bassCutDb() and the director's stem actions.
+double swapProgress(double progress, double centreProgress);
 constexpr double kBassCutDb = -24.0;
 constexpr double kBassSwapFraction = 0.125;
 /// Android cuts the lows with a low shelf at this frequency.

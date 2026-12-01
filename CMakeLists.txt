@@ -5690,6 +5690,7 @@ if(CRATE)
         src/test/crate/sidecarplayback_test.cpp
         src/test/crate/smartmixdirector_test.cpp
         src/test/crate/smartmixdirector_refinement_test.cpp
+        src/test/crate/smartmixdirector_stems_test.cpp
         src/test/crate/localrefiner_test.cpp
         src/test/crate/stemanalyzer_test.cpp
         src/test/crate/stemdsp_test.cpp
