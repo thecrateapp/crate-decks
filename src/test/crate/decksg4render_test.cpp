@@ -43,6 +43,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -92,9 +93,14 @@
 #include "crate/session/cratesession.h"
 #include "crate/smartmix/autodjsmartmixadapter.h"
 #include "crate/smartmix/eqmap.h"
+#include "crate/smartmix/localrefiner.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/smartmixdirector.h"
+#include "crate/smartmix/stemevidencestore.h"
 #include "crate/smartmix/transitionplan.h"
+#include "crate/stems/resampler.h"
+#include "crate/stems/stemanalyzer.h"
+#include "crate/stems/stemsidecar.h"
 #include "effects/effectsmanager.h"
 #include "engine/channels/enginedeck.h"
 #include "engine/enginebuffer.h"
@@ -111,6 +117,7 @@
 #include "sources/soundsourceproxy.h"
 #include "test/librarytest.h"
 #include "test/signalpathtest.h"
+#include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
 #include "util/samplebuffer.h"
 #include "waveform/visualplayposition.h"
@@ -141,8 +148,15 @@ constexpr double kTickMs = crate::SmartMixDirector::kTickMs;
 constexpr double kKeepBeforeMs = 20000.0;
 constexpr double kKeepAfterMs = 16000.0;
 constexpr int kNetworkWaitMs = 60000;
-// Real time given to the caching reader per buffer
-constexpr unsigned long kPacingMicroseconds = 1000;
+// Real time given to the caching reader per buffer, or
+// CRATE_DECKS_G4_PACING_US (up to 23,000, the buffer's real time): a busy
+// machine needs more, or the reader falls behind and a deck plays silence
+unsigned long pacingMicrosecondsOfEnvironment() {
+    bool ok = false;
+    const int pacing = qEnvironmentVariableIntValue("CRATE_DECKS_G4_PACING_US", &ok);
+    return ok && pacing >= 0 && pacing <= 23000 ? static_cast<unsigned long>(pacing) : 1000;
+}
+const unsigned long kPacingMicroseconds = pacingMicrosecondsOfEnvironment();
 // The director's start timer, emulated at this resolution while it prepares
 constexpr double kStartTimerStepMs = 1.0;
 // AutoDJSmartMixAdapter's server id here
@@ -316,11 +330,61 @@ class EngineAutoDJ : public AutoDJProcessor {
     PlayerManagerInterface* m_pPlayers;
 };
 
+/// A run's variant, from its name: the planner (`v3` or `v2`), then any of
+/// `-norg` (ReplayGain off), `-local` (Decks' local refinement, plan ST7),
+/// `-stems` (the decks play the tracks' stem sidecars, ST6) and `-kl` (the
+/// keylock pass of STEM-G2: both decks keylocked, the outgoing one 3 %
+/// faster), in that order.
 struct Variant {
     QString name;
     QString plannerVersion;
     bool replayGain = true;
+    bool localRefinement = false;
+    bool stems = false;
+    bool keylock = false;
 };
+
+/// The variant of `name`; none for a name it does not know.
+std::optional<Variant> parseVariant(const QString& name) {
+    QStringList parts = name.split(QLatin1Char('-'));
+    Variant variant;
+    variant.name = name;
+    const QString planner = parts.takeFirst();
+    if (planner == QLatin1String("v3")) {
+        variant.plannerVersion = QStringLiteral("smart-mix-v3");
+    } else if (planner == QLatin1String("v2")) {
+        variant.plannerVersion = QStringLiteral("smart-mix-v2");
+    } else {
+        return std::nullopt;
+    }
+    const QStringList order{QStringLiteral("norg"),
+            QStringLiteral("local"),
+            QStringLiteral("stems"),
+            QStringLiteral("kl")};
+    qsizetype next = 0;
+    for (const QString& part : std::as_const(parts)) {
+        const qsizetype at = order.indexOf(part, next);
+        if (at < 0) {
+            return std::nullopt;
+        }
+        next = at + 1;
+        switch (at) {
+        case 0:
+            variant.replayGain = false;
+            break;
+        case 1:
+            variant.localRefinement = true;
+            break;
+        case 2:
+            variant.stems = true;
+            break;
+        default:
+            variant.keylock = true;
+            break;
+        }
+    }
+    return variant;
+}
 
 struct Pair {
     QString id;
@@ -351,6 +415,13 @@ struct TraceRow {
     double crossfader = -1.0;
     double crossfaderGain[2] = {1.0, 0.0};
     double keylock[2] = {0.0, 0.0};
+    /// The vocals and bass stems' gain on each deck (volume, 0 when muted),
+    /// 1 on a deck that plays no stems, and whether the track's own stems
+    /// (its sidecar's evidence) have vocals and bass where the deck is.
+    double stemVocals[2] = {1.0, 1.0};
+    double stemBass[2] = {1.0, 1.0};
+    int vocalsPresent[2] = {0, 0};
+    int bassPresent[2] = {0, 0};
     int directorState = 0;
     int autoDjState = 0;
 };
@@ -386,11 +457,52 @@ QJsonObject planJson(const crate::TransitionPlan& plan) {
             {QStringLiteral("startIncomingCueMs"), plan.startIncomingCueMs()},
             {QStringLiteral("candidateIndex"), plan.candidateIndex},
             {QStringLiteral("candidates"), static_cast<int>(plan.candidates.size())},
+            {QStringLiteral("transitionSource"), crate::transitionSource(plan.source)},
+            {QStringLiteral("stemActions"),
+                    QJsonObject{
+                            {QStringLiteral("muteOutgoingVocals"),
+                                    plan.stemActions.muteOutgoingVocals},
+                            {QStringLiteral("drumsOnlyEntry"), plan.stemActions.drumsOnlyEntry},
+                            {QStringLiteral("bassOnStems"), plan.stemActions.bassOnStems},
+                    }},
     };
     json.insert(QStringLiteral("fallbackReason"),
             plan.fallbackReason ? QJsonValue(crate::toString(*plan.fallbackReason))
                                 : QJsonValue());
     return json;
+}
+
+QJsonObject measureJson(const crate::LocalRefiner::Measure& measure) {
+    return QJsonObject{
+            {QStringLiteral("vocalOverlapMs"), measure.vocalOverlapMs},
+            {QStringLiteral("bassOverlapMs"), measure.bassOverlapMs},
+            {QStringLiteral("drumsOnlyEntry"), measure.drumsOnlyEntry},
+            {QStringLiteral("vocalFreeExit"), measure.vocalFreeExit},
+    };
+}
+
+/// What LocalRefiner made of a server plan: its choice against the plan the
+/// server would have Decks play.
+QJsonObject refinementJson(const crate::TransitionPlan& server,
+        qint64 outgoingDurationMs,
+        qint64 incomingDurationMs,
+        const std::optional<crate::LocalRefiner::Result>& result) {
+    if (!result) {
+        return QJsonObject{{QStringLiteral("scored"), false}};
+    }
+    const std::optional<crate::TransitionPlan> playable =
+            server.playable(outgoingDurationMs, incomingDurationMs);
+    const qint64 serverCueMs = playable ? playable->outgoingCueMs : server.outgoingCueMs;
+    return QJsonObject{
+            {QStringLiteral("scored"), true},
+            {QStringLiteral("refined"), result->refined},
+            {QStringLiteral("changes"), QJsonArray::fromStringList(result->changes)},
+            {QStringLiteral("serverScore"), result->serverScore},
+            {QStringLiteral("score"), result->score},
+            {QStringLiteral("measure"), measureJson(result->measure)},
+            {QStringLiteral("plan"), planJson(result->plan)},
+            {QStringLiteral("startShiftMs"), result->plan.outgoingCueMs - serverCueMs},
+    };
 }
 
 class CrateDecksG4Render : public LibraryTest {
@@ -595,6 +707,14 @@ class Engine {
             m_numDecks.set(m_numDecks.get() + 1);
             m_pEffects->addDeck(ChannelHandleAndGroup(
                     pDeck->getEngineDeck()->getHandle(), pDeck->getGroup()));
+            // The stem channels of a main deck, as PlayerManager adds them:
+            // a deck plays a track's stem sidecar through them (ST6)
+            for (int stem = 0; stem < mixxx::kMaxSupportedStems; ++stem) {
+                const ChannelHandleAndGroup handle = m_pMixer->registerChannelGroup(
+                        EngineDeck::getGroupForStem(group, stem));
+                pDeck->getEngineDeck()->addStemHandle(handle);
+                m_pEffects->addStem(handle);
+            }
         }
         // The app's crossfader (DlgPrefMixer's defaults) and EQ crossovers
         ControlObject::set(ConfigKey(QString(EngineXfader::kXfaderConfigKey),
@@ -731,6 +851,11 @@ class Engine {
             setControl(ConfigKey(group, QStringLiteral("keylock")), 0.0);
             setControl(ConfigKey(group, QStringLiteral("quantize")), 0.0);
             setControl(ConfigKey(group, QStringLiteral("sync_enabled")), 0.0);
+            for (int stem = 0; stem < mixxx::kMaxSupportedStems; ++stem) {
+                const QString stemGroup = EngineDeck::getGroupForStem(group, stem);
+                setControl(ConfigKey(stemGroup, QStringLiteral("volume")), 1.0);
+                setControl(ConfigKey(stemGroup, QStringLiteral("mute")), 0.0);
+            }
             const QString eq = crate::eqmap::effectGroup(group);
             for (const QString& item : {crate::eqmap::kLowGain,
                          crate::eqmap::kMidGain,
@@ -849,6 +974,282 @@ void analyze(UserSettingsPointer pConfig, const TrackPointer& pTrack) {
     }
 }
 
+// STEM-G2: the stems of the pairs' tracks, as Decks separates them
+// (STEM-D7), in CRATE_DECKS_G4_STEMS_DIR:
+//   decoded/<uid>.f32, .json   Decks' decode of the track at 44.1 kHz, as
+//                              StemSeparator::decode() makes it: planar
+//                              float32, left then right
+//   separated/<uid>.f32        the four stems of that decode, planar
+//                              float32 (drums, bass, other, vocals; left and
+//                              right each), from the htdemucs-onnx-1 graph
+//   tracks/<uid>.<ext>         a copy of the track, and beside it its stem
+//                              sidecar (<uid>.stems.flac)
+// Variants with stems play the copies, the others the original files, which
+// have no sidecar.
+
+QString stemsDir() {
+    return qEnvironmentVariable("CRATE_DECKS_G4_STEMS_DIR");
+}
+
+/// The copy of a track that has its sidecar beside it.
+QString stemCopyPath(const QString& uid, const QString& originalPath) {
+    return QDir(stemsDir())
+            .filePath(QStringLiteral("tracks/%1.%2")
+                            .arg(uid, QFileInfo(originalPath).suffix()));
+}
+
+/// The local stem evidence of a track (LocalRefiner), from its sidecar, as
+/// the app's StemEvidenceStore reads it; none without one.
+std::optional<crate::StemAnalysis> sidecarAnalysis(
+        const QString& uid, const QString& originalPath) {
+    if (stemsDir().isEmpty()) {
+        return std::nullopt;
+    }
+    return crate::analyzeStemSidecar(
+            crate::StemSidecar::pathFor(stemCopyPath(uid, originalPath)));
+}
+
+/// Writes `samples` raw, as little-endian float32.
+bool writeRawFloats(const QString& path, const std::vector<float>& samples) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    QByteArray data(static_cast<qsizetype>(samples.size() * sizeof(float)), Qt::Uninitialized);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        qToLittleEndian(samples[i], data.data() + i * sizeof(float));
+    }
+    return file.write(data) == data.size();
+}
+
+/// Decks' decode of a track for its separation, as StemSeparator::decode():
+/// stereo (the first two channels, or mono twice), resampled to 44.1 kHz,
+/// frames that do not decode silent. Planar, left then right.
+bool decodeForSeparation(const QString& path,
+        std::vector<float>* pPlanar,
+        crate::StemSeparationSource* pSource) {
+    constexpr SINT kChunkFrames = 65536;
+    mixxx::AudioSource::OpenParams openParams;
+    openParams.setChannelCount(mixxx::audio::ChannelCount::stereo());
+    const TrackPointer pTrack = Track::newTemporary(path);
+    mixxx::AudioSourcePointer pAudio = SoundSourceProxy(pTrack).openAudioSource(openParams);
+    if (!pAudio) {
+        return false;
+    }
+    const mixxx::audio::SignalInfo signalInfo = pAudio->getSignalInfo();
+    pSource->originalSampleRate = static_cast<int>(signalInfo.getSampleRate());
+    pSource->originalChannelCount = static_cast<int>(signalInfo.getChannelCount());
+    if (signalInfo.getChannelCount() != mixxx::audio::ChannelCount::stereo()) {
+        pAudio = std::make_shared<mixxx::AudioSourceStereoProxy>(pAudio, kChunkFrames);
+    }
+    crate::Resampler resampler(pSource->originalSampleRate, kSampleRate, 2);
+    const mixxx::IndexRange range = pAudio->frameIndexRange();
+    std::vector<float> interleaved;
+    mixxx::SampleBuffer buffer(2 * kChunkFrames);
+    std::vector<float> chunk;
+    SINT next = range.start();
+    SINT end = range.end();
+    while (next < end) {
+        const mixxx::IndexRange request =
+                mixxx::IndexRange::forward(next, std::min(kChunkFrames, end - next));
+        const mixxx::ReadableSampleFrames readable = pAudio->readSampleFrames(
+                mixxx::WritableSampleFrames(request, mixxx::SampleBuffer::WritableSlice(buffer)));
+        end = std::min(end, pAudio->frameIndexRange().end());
+        const mixxx::IndexRange decoded =
+                intersect(request, mixxx::IndexRange::between(next, end));
+        chunk.assign(2 * decoded.length(), 0.0f);
+        const mixxx::IndexRange read = intersect(readable.frameIndexRange(), decoded);
+        if (!read.empty()) {
+            std::copy_n(readable.readableData(2 *
+                                (read.start() -
+                                        readable.frameIndexRange().start())),
+                    2 * read.length(),
+                    chunk.begin() + 2 * (read.start() - next));
+        }
+        resampler.process(chunk, &interleaved);
+        next += decoded.length();
+        if (decoded.empty()) {
+            break;
+        }
+    }
+    resampler.finish(&interleaved);
+    pAudio->close();
+    const SINT frames = static_cast<SINT>(interleaved.size()) / 2;
+    pSource->originalFrames = next - range.start();
+    pSource->frames = frames;
+    pSource->stemSampleRate = kSampleRate;
+    pPlanar->resize(interleaved.size());
+    for (SINT frame = 0; frame < frames; ++frame) {
+        (*pPlanar)[frame] = interleaved[2 * frame];
+        (*pPlanar)[frames + frame] = interleaved[2 * frame + 1];
+    }
+    return frames > 1;
+}
+
+/// The tracks of STEM-G2 (CRATE_DECKS_G4_TRACKS: {uid: path}), and where
+/// their stems go (CRATE_DECKS_G4_STEMS_DIR).
+class CrateDecksStemG2Prep : public MixxxTest, SoundSourceProviderRegistration {
+  protected:
+    void SetUp() override {
+        const QString tracksPath = qEnvironmentVariable("CRATE_DECKS_G4_TRACKS");
+        if (tracksPath.isEmpty() || stemsDir().isEmpty()) {
+            GTEST_SKIP() << "STEM-G2 stems: set CRATE_DECKS_G4_TRACKS and "
+                            "CRATE_DECKS_G4_STEMS_DIR";
+        }
+        QFile file(tracksPath);
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly)) << tracksPath.toStdString();
+        m_tracks = QJsonDocument::fromJson(file.readAll()).object();
+        for (const char* folder : {"decoded", "separated", "tracks"}) {
+            ASSERT_TRUE(QDir(stemsDir()).mkpath(QString::fromLatin1(folder)));
+        }
+    }
+
+    QString path(const QString& relative) const {
+        return QDir(stemsDir()).filePath(relative);
+    }
+
+    QJsonObject m_tracks;
+};
+
+// Step 1: Decks' decode of each track, for the separation (step 2, the
+// htdemucs-onnx-1 graph with ONNX Runtime CUDA: tools/crate-stems/stem_g2/
+// separate.py)
+TEST_F(CrateDecksStemG2Prep, DecodesTheTracks) {
+    int decoded = 0;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        const QString uid = it.key();
+        if (QFile::exists(path(QStringLiteral("decoded/%1.json").arg(uid)))) {
+            continue;
+        }
+        std::vector<float> planar;
+        crate::StemSeparationSource source;
+        ASSERT_TRUE(decodeForSeparation(it.value().toString(), &planar, &source))
+                << it.value().toString().toStdString();
+        ASSERT_TRUE(writeRawFloats(path(QStringLiteral("decoded/%1.f32").arg(uid)), planar));
+        QFile info(path(QStringLiteral("decoded/%1.json").arg(uid)));
+        ASSERT_TRUE(info.open(QIODevice::WriteOnly));
+        info.write(QJsonDocument(QJsonObject{
+                                         {QStringLiteral("path"), it.value()},
+                                         {QStringLiteral("originalSampleRate"),
+                                                 source.originalSampleRate},
+                                         {QStringLiteral("originalChannelCount"),
+                                                 source.originalChannelCount},
+                                         {QStringLiteral("originalFrames"),
+                                                 static_cast<qint64>(source.originalFrames)},
+                                         {QStringLiteral("frames"),
+                                                 static_cast<qint64>(source.frames)},
+                                 })
+                        .toJson());
+        ++decoded;
+    }
+    measure("decoded " + std::to_string(decoded) + " tracks of " +
+            std::to_string(m_tracks.size()));
+}
+
+// Step 3: each separated track's copy and sidecar (StemSidecarWriter), which
+// must be valid for the copy, as a deck checks it
+TEST_F(CrateDecksStemG2Prep, WritesTheSidecars) {
+    int written = 0;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
+        const QString uid = it.key();
+        const QString original = it.value().toString();
+        const QString stemsPath = path(QStringLiteral("separated/%1.f32").arg(uid));
+        if (!QFile::exists(stemsPath)) {
+            continue;
+        }
+        const QString copy = stemCopyPath(uid, original);
+        if (!QFile::exists(copy)) {
+            ASSERT_TRUE(QFile::copy(original, copy)) << copy.toStdString();
+        }
+        const TrackPointer pTrack = Track::newTemporary(copy);
+        if (crate::StemSidecar::isValidFor(pTrack)) {
+            continue;
+        }
+        QFile infoFile(path(QStringLiteral("decoded/%1.json").arg(uid)));
+        ASSERT_TRUE(infoFile.open(QIODevice::ReadOnly));
+        const QJsonObject info = QJsonDocument::fromJson(infoFile.readAll()).object();
+        crate::StemSeparationSource source;
+        source.originalSampleRate = info.value(QStringLiteral("originalSampleRate")).toInt();
+        source.originalChannelCount = info.value(QStringLiteral("originalChannelCount")).toInt();
+        source.originalFrames = info.value(QStringLiteral("originalFrames")).toInteger();
+        source.frames = info.value(QStringLiteral("frames")).toInteger();
+        QFile stems(stemsPath);
+        ASSERT_TRUE(stems.open(QIODevice::ReadOnly));
+        ASSERT_EQ(static_cast<qint64>(8 * source.frames * sizeof(float)), stems.size())
+                << uid.toStdString();
+        crate::StemSidecarWriter::Options options;
+        options.pTrack = pTrack;
+        options.sourceRevision = QString(64, QLatin1Char('0'));
+        crate::StemSidecarWriter writer(options);
+        QString error;
+        ASSERT_TRUE(writer.begin(source, &error)) << error.toStdString();
+        constexpr SINT kBlock = 1 << 16;
+        std::vector<float> rows;
+        for (SINT first = 0; first < source.frames; first += kBlock) {
+            const SINT count = std::min(kBlock, source.frames - first);
+            rows.resize(static_cast<std::size_t>(8 * count));
+            for (int row = 0; row < 8; ++row) {
+                ASSERT_TRUE(stems.seek(static_cast<qint64>(
+                        (row * source.frames + first) * static_cast<SINT>(sizeof(float)))));
+                QByteArray data = stems.read(static_cast<qint64>(count * sizeof(float)));
+                ASSERT_EQ(static_cast<qsizetype>(count * sizeof(float)), data.size());
+                for (SINT i = 0; i < count; ++i) {
+                    rows[static_cast<std::size_t>(row * count + i)] =
+                            qFromLittleEndian<float>(data.constData() + i * sizeof(float));
+                }
+            }
+            ASSERT_TRUE(writer.write(first, count, rows, &error)) << error.toStdString();
+        }
+        ASSERT_TRUE(writer.finish(&error)) << error.toStdString();
+        EXPECT_EQ(0, writer.clippedSamples()) << uid.toStdString();
+        ASSERT_TRUE(crate::StemSidecar::isValidFor(pTrack, &error))
+                << uid.toStdString() << " " << error.toStdString();
+        ++written;
+    }
+    measure("wrote " + std::to_string(written) + " sidecars");
+}
+
+// The variants of G4, G4b and STEM-G2 (its measurement plan, §1)
+TEST(CrateDecksG4Variants, ParsesTheVariantNames) {
+    const auto v3 = parseVariant(QStringLiteral("v3"));
+    ASSERT_TRUE(v3.has_value());
+    EXPECT_EQ(QStringLiteral("smart-mix-v3"), v3->plannerVersion);
+    EXPECT_TRUE(v3->replayGain);
+    EXPECT_FALSE(v3->localRefinement || v3->stems || v3->keylock);
+
+    const auto v2 = parseVariant(QStringLiteral("v2"));
+    ASSERT_TRUE(v2.has_value());
+    EXPECT_EQ(QStringLiteral("smart-mix-v2"), v2->plannerVersion);
+    const auto norg = parseVariant(QStringLiteral("v3-norg"));
+    ASSERT_TRUE(norg.has_value());
+    EXPECT_FALSE(norg->replayGain);
+
+    const auto stems = parseVariant(QStringLiteral("v3-stems"));
+    ASSERT_TRUE(stems.has_value());
+    EXPECT_TRUE(stems->stems);
+    EXPECT_FALSE(stems->localRefinement);
+    const auto local = parseVariant(QStringLiteral("v3-local"));
+    ASSERT_TRUE(local.has_value());
+    EXPECT_TRUE(local->localRefinement);
+    EXPECT_FALSE(local->stems);
+    const auto both = parseVariant(QStringLiteral("v3-local-stems"));
+    ASSERT_TRUE(both.has_value());
+    EXPECT_TRUE(both->localRefinement && both->stems && both->replayGain);
+    EXPECT_FALSE(both->keylock);
+    const auto keylock = parseVariant(QStringLiteral("v3-local-stems-kl"));
+    ASSERT_TRUE(keylock.has_value());
+    EXPECT_TRUE(keylock->localRefinement && keylock->stems && keylock->keylock);
+    EXPECT_EQ(QStringLiteral("v3-local-stems-kl"), keylock->name);
+    const auto plainKeylock = parseVariant(QStringLiteral("v3-kl"));
+    ASSERT_TRUE(plainKeylock.has_value());
+    EXPECT_TRUE(plainKeylock->keylock);
+    EXPECT_FALSE(plainKeylock->stems);
+
+    EXPECT_FALSE(parseVariant(QStringLiteral("v4")).has_value());
+    EXPECT_FALSE(parseVariant(QStringLiteral("v3-stems-local")).has_value());
+    EXPECT_FALSE(parseVariant(QStringLiteral("v3-loud")).has_value());
+}
+
 TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
     const QStringList only = qEnvironmentVariable("CRATE_DECKS_G4_ONLY")
                                      .split(QLatin1Char(','), Qt::SkipEmptyParts);
@@ -856,11 +1257,16 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
             qEnvironmentVariable("CRATE_DECKS_G4_VARIANTS", QStringLiteral("v3,v2,v3-norg"))
                     .split(QLatin1Char(','), Qt::SkipEmptyParts);
     QList<Variant> variants;
+    bool anyStems = false;
     for (const QString& name : variantNames) {
-        variants.append(Variant{name,
-                name.startsWith(QLatin1String("v2")) ? QStringLiteral("smart-mix-v2")
-                                                     : QStringLiteral("smart-mix-v3"),
-                !name.endsWith(QLatin1String("-norg"))});
+        const std::optional<Variant> variant = parseVariant(name);
+        ASSERT_TRUE(variant.has_value()) << "unknown variant " << name.toStdString();
+        if (variant->stems || variant->localRefinement) {
+            ASSERT_FALSE(stemsDir().isEmpty())
+                    << name.toStdString() << " needs CRATE_DECKS_G4_STEMS_DIR";
+        }
+        anyStems = anyStems || variant->stems;
+        variants.append(*variant);
     }
 
     // Auto DJ's queue
@@ -878,6 +1284,10 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
     QList<Pair> pairs;
     QHash<QString, TrackPointer> tracks;
     QHash<QString, crate::cache::TrackKey> trackKeys;
+    // STEM-G2: each track's copy with its sidecar ("<uid>#stems"), and its
+    // stems' levels and evidence
+    QHash<QString, crate::StemAnalysis> analyses;
+    QHash<QString, crate::StemEvidence> evidence;
     const QJsonArray pairArray = m_pairs.value(QStringLiteral("pairs")).toArray();
     for (const QJsonValue& value : pairArray) {
         const QJsonObject object = value.toObject();
@@ -897,22 +1307,34 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
             if (tracks.contains(uid)) {
                 continue;
             }
-            const TrackPointer pTrack = getOrAddTrackByLocation(path);
-            ASSERT_TRUE(pTrack) << path.toStdString();
             const auto profileJson =
                     get(QStringLiteral("/api/tracks/by-entity/%1/mix-profile").arg(uid));
             ASSERT_TRUE(profileJson.has_value()) << uid.toStdString();
             const auto profile = crate::analysis::parseMixProfile(*profileJson);
             ASSERT_TRUE(profile.ok()) << profile.error().message.toStdString();
-            // The app's default policy (CratePreferences::analysisPolicy())
-            crate::analysis::AnalysisImporter::apply(
-                    pTrack, profile.value(), crate::analysis::Policy());
-            analyze(config(), pTrack);
-            measure(pair.id.toStdString() + " track " + uid.toStdString() + " bpm " +
-                    std::to_string(pTrack->getBpm()) + " replaygain " +
-                    std::to_string(pTrack->getReplayGain().getRatio()));
-            tracks.insert(uid, pTrack);
-            trackKeys.insert(pTrack->getLocation(), crate::cache::TrackKey{kServerId, uid});
+            QList<std::pair<QString, QString>> copies{{uid, path}};
+            if (anyStems) {
+                copies.append({uid + QStringLiteral("#stems"), stemCopyPath(uid, path)});
+            }
+            for (const auto& [key, location] : std::as_const(copies)) {
+                const TrackPointer pTrack = getOrAddTrackByLocation(location);
+                ASSERT_TRUE(pTrack) << location.toStdString();
+                // The app's default policy (CratePreferences::analysisPolicy())
+                crate::analysis::AnalysisImporter::apply(
+                        pTrack, profile.value(), crate::analysis::Policy());
+                analyze(config(), pTrack);
+                measure(pair.id.toStdString() + " track " + key.toStdString() + " bpm " +
+                        std::to_string(pTrack->getBpm()) + " replaygain " +
+                        std::to_string(pTrack->getReplayGain().getRatio()));
+                tracks.insert(key, pTrack);
+                trackKeys.insert(pTrack->getLocation(), crate::cache::TrackKey{kServerId, uid});
+            }
+            if (const auto levels = sidecarAnalysis(uid, path)) {
+                analyses.insert(uid, *levels);
+                if (const auto stems = crate::StemEvidence::fromAnalysis(*levels)) {
+                    evidence.insert(uid, *stems);
+                }
+            }
         }
     }
     ASSERT_FALSE(pairs.isEmpty());
@@ -925,7 +1347,8 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
     if (newDeviation) {
         deviationOut << "pair,variant,pass,reason,detail,mixed,candidateIndex,usedBeatClock,"
                         "plannedStartOutgoingMs,startOutgoingMs,incomingStartMs,lateMs,"
-                        "durationMs,overridden,startOffsetMs,incomingStagingDb\n";
+                        "durationMs,overridden,startOffsetMs,incomingStagingDb,"
+                        "transitionSource,changes,serverScore,score\n";
     }
 
     QModelIndexList queueRows;
@@ -1009,6 +1432,33 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                 options.defaultEqOn = [](const QStringList&) {
                     return true;
                 };
+                // As the app (CrateServerFeature): a deck plays its stems once
+                // it loaded its track's sidecar
+                options.deckPlaysStems = [](const QString& group) {
+                    return ControlObject::get(ConfigKey(group, QStringLiteral("stem_count"))) >=
+                            mixxx::kMaxSupportedStems;
+                };
+                // The local refinement reads each track's sidecar, as the
+                // app's StemEvidenceStore does: the copy's, also for the
+                // original file, which has none beside it
+                std::unique_ptr<crate::StemEvidenceStore> pStore;
+                if (variant.localRefinement) {
+                    crate::StemEvidenceStore::Options store;
+                    store.stemsKey = [&trackKeys, &analyses](const TrackPointer& pTrack) {
+                        const QString uid = trackKeys.value(pTrack->getLocation()).entityUid;
+                        return analyses.contains(uid) ? uid : QString();
+                    };
+                    store.analyze = [&trackKeys, &analyses](const TrackPointer& pTrack)
+                            -> std::optional<crate::StemAnalysis> {
+                        const QString uid = trackKeys.value(pTrack->getLocation()).entityUid;
+                        if (!analyses.contains(uid)) {
+                            return std::nullopt;
+                        }
+                        return analyses.value(uid);
+                    };
+                    pStore = std::make_unique<crate::StemEvidenceStore>(std::move(store));
+                    options.pStemEvidence = pStore.get();
+                }
                 options.pDirector = std::move(pDirector);
                 options.settleTime = std::chrono::milliseconds(0);
                 auto pAdapter = std::make_unique<crate::AutoDJSmartMixAdapter>(std::move(options));
@@ -1030,7 +1480,49 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
 
                 // The outgoing deck plays from renderStartMs; Auto DJ loads the
                 // incoming one from its queue
-                ASSERT_TRUE(engine.load(0, tracks.value(pair.outgoingUid)));
+                const QString copy = variant.stems ? QStringLiteral("#stems") : QString();
+                const TrackPointer pOutgoingTrack = tracks.value(pair.outgoingUid + copy);
+                const TrackPointer pIncomingTrack = tracks.value(pair.incomingUid + copy);
+                if (pStore) {
+                    // In the app the evidence is asked for with the next
+                    // plans, minutes ahead (AutoDJSmartMixAdapter::
+                    // requestAhead); here the engine runs faster than real time
+                    pStore->prefetch(pOutgoingTrack);
+                    pStore->prefetch(pIncomingTrack);
+                    EXPECT_TRUE(QTest::qWaitFor(
+                            [&] {
+                                return pStore->evidence(pOutgoingTrack).has_value() &&
+                                        pStore->evidence(pIncomingTrack).has_value();
+                            },
+                            kNetworkWaitMs))
+                            << pair.id.toStdString() << " has no stem evidence";
+                }
+                ASSERT_TRUE(engine.load(0, pOutgoingTrack));
+                // The deck hears of its stems through a queued signal, after
+                // the track is loaded
+                const auto stemsLoaded = [](const QString& group) {
+                    return QTest::qWaitFor(
+                            [&group] {
+                                return ControlObject::get(ConfigKey(group,
+                                               QStringLiteral("stem_count"))) >=
+                                        mixxx::kMaxSupportedStems;
+                            },
+                            5000);
+                };
+                if (variant.stems) {
+                    stemsLoaded(kDeck1);
+                    ASSERT_EQ(mixxx::kMaxSupportedStems,
+                            static_cast<int>(ControlObject::get(
+                                    ConfigKey(kDeck1, QStringLiteral("stem_count")))))
+                            << pair.id.toStdString() << ": deck 1 does not play the sidecar";
+                }
+                if (variant.keylock) {
+                    // The keylock pass: both decks keylocked, the outgoing one
+                    // 3 % faster, so the incoming one is stretched too
+                    setControl(ConfigKey(kDeck1, QStringLiteral("keylock")), 1.0);
+                    setControl(ConfigKey(kDeck2, QStringLiteral("keylock")), 1.0);
+                    setControl(ConfigKey(kDeck1, QStringLiteral("rate_ratio")), 1.03);
+                }
                 const double outgoingDurationMs =
                         ControlObject::get(ConfigKey(kDeck1, QStringLiteral("duration"))) * 1000.0;
                 ControlObject::set(ConfigKey(kDeck1, QStringLiteral("playposition")),
@@ -1046,11 +1538,20 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                         queueRows.append(pQueue->index(row, 0));
                     }
                     pQueue->removeTracks(queueRows);
-                    pQueue->appendTrack(tracks.value(pair.incomingUid)->getId());
+                    pQueue->appendTrack(pIncomingTrack->getId());
                 }
                 pAutoDJ->setTransitionMode(AutoDJProcessor::TransitionMode::CrateSmartMix);
                 ASSERT_EQ(AutoDJProcessor::ADJ_OK, pAutoDJ->toggleAutoDJ(true));
                 ASSERT_TRUE(engine.waitLoaded(1));
+                if (variant.stems) {
+                    stemsLoaded(kDeck2);
+                }
+                const double stemCount2 =
+                        ControlObject::get(ConfigKey(kDeck2, QStringLiteral("stem_count")));
+                if (variant.stems) {
+                    ASSERT_EQ(mixxx::kMaxSupportedStems, static_cast<int>(stemCount2))
+                            << pair.id.toStdString() << ": deck 2 does not play the sidecar";
+                }
 
                 // The run, one buffer at a time
                 std::vector<float> mix;
@@ -1116,6 +1617,29 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                                         crate::eqmap::kLowGain)));
                         row.keylock[index] =
                                 ControlObject::get(ConfigKey(group, QStringLiteral("keylock")));
+                        const auto stemGain = [&group](int stem) {
+                            const QString stemGroup = EngineDeck::getGroupForStem(group, stem);
+                            if (ControlObject::get(ConfigKey(group, QStringLiteral("stem_count"))) <
+                                    mixxx::kMaxSupportedStems) {
+                                return 1.0;
+                            }
+                            return ControlObject::get(
+                                           ConfigKey(stemGroup, QStringLiteral("mute"))) > 0.5
+                                    ? 0.0
+                                    : ControlObject::get(
+                                              ConfigKey(stemGroup, QStringLiteral("volume")));
+                        };
+                        // Sidecar order: drums, bass, other, vocals
+                        row.stemBass[index] = stemGain(1);
+                        row.stemVocals[index] = stemGain(3);
+                        const QString uid = index == 0 ? pair.outgoingUid : pair.incomingUid;
+                        const auto stems = evidence.constFind(uid);
+                        if (stems != evidence.constEnd()) {
+                            row.vocalsPresent[index] = stems->present(
+                                    crate::StemEvidence::Stem::Vocals, row.positionMs[index]);
+                            row.bassPresent[index] = stems->present(
+                                    crate::StemEvidence::Stem::Bass, row.positionMs[index]);
+                        }
                     }
                     row.crossfader = ControlObject::get(
                             ConfigKey(kMainGroup, QStringLiteral("crossfader")));
@@ -1202,7 +1726,8 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                 traceOut << "tMs,pos1Ms,pos2Ms,play1,play2,rate1,rate2,pregain1,pregain2,"
                             "totalGain1,totalGain2,appliedGain1,appliedGain2,lowCut1Db,"
                             "lowCut2Db,crossfader,xfGain1,xfGain2,keylock1,keylock2,"
-                            "directorState,autoDjState\n";
+                            "directorState,autoDjState,stemVocals1,stemVocals2,stemBass1,"
+                            "stemBass2,vocals1,vocals2,bass1,bass2\n";
                 for (const TraceRow& row : std::as_const(trace)) {
                     if (row.tMs < keptFromMs || row.tMs > keepToMs + kBufferMs) {
                         continue;
@@ -1229,7 +1754,15 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                                  row.keylock[1]}) {
                         traceOut << ',' << QString::number(value, 'g', 9);
                     }
-                    traceOut << ',' << row.directorState << ',' << row.autoDjState << '\n';
+                    traceOut << ',' << row.directorState << ',' << row.autoDjState;
+                    for (const double value : {row.stemVocals[0],
+                                 row.stemVocals[1],
+                                 row.stemBass[0],
+                                 row.stemBass[1]}) {
+                        traceOut << ',' << QString::number(value, 'g', 9);
+                    }
+                    traceOut << ',' << row.vocalsPresent[0] << ',' << row.vocalsPresent[1] << ','
+                             << row.bassPresent[0] << ',' << row.bassPresent[1] << '\n';
                 }
 
                 QJsonArray eventArray;
@@ -1294,6 +1827,35 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                 if (played) {
                     reportJson.insert(QStringLiteral("playedPlan"), planJson(*played));
                 }
+                reportJson.insert(QStringLiteral("localRefinementOn"), variant.localRefinement);
+                reportJson.insert(QStringLiteral("stemsPlayback"), variant.stems);
+                reportJson.insert(QStringLiteral("keylockPass"), variant.keylock);
+                reportJson.insert(QStringLiteral("stemCount"),
+                        QJsonArray{ControlObject::get(ConfigKey(kDeck1,
+                                           QStringLiteral("stem_count"))),
+                                stemCount2});
+                const qint64 incomingDurationMs = static_cast<qint64>(
+                        ControlObject::get(ConfigKey(kDeck2, QStringLiteral("duration"))) *
+                        1000.0);
+                // What the refinement chose, as the adapter asked it: the
+                // same inputs give the same choice
+                std::optional<crate::LocalRefiner::Result> refinement;
+                if (variant.localRefinement && evidence.contains(pair.outgoingUid) &&
+                        evidence.contains(pair.incomingUid)) {
+                    crate::LocalRefiner::Input input;
+                    input.plan = *asked;
+                    input.outgoingDurationMs = static_cast<qint64>(outgoingDurationMs);
+                    input.incomingDurationMs = incomingDurationMs;
+                    input.outgoing = evidence.value(pair.outgoingUid);
+                    input.incoming = evidence.value(pair.incomingUid);
+                    input.stemActions = variant.stems;
+                    refinement = crate::LocalRefiner::refine(input);
+                    reportJson.insert(QStringLiteral("refinement"),
+                            refinementJson(*asked,
+                                    static_cast<qint64>(outgoingDurationMs),
+                                    incomingDurationMs,
+                                    refinement));
+                }
                 QJsonArray candidateChecks;
                 for (const crate::TransitionPlanCandidate& candidate : asked->candidates) {
                     const crate::TransitionPlan& plan = candidate.plan;
@@ -1330,7 +1892,13 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
                              << ',' << report.incomingStartMs << ',' << report.lateMs << ','
                              << report.durationMs << ',' << overridden.join(QLatin1Char(' '))
                              << ',' << report.startOffsetMs << ',' << report.incomingStagingDb
-                             << '\n';
+                             << ','
+                             << (played ? crate::transitionSource(played->source) : QString())
+                             << ",\""
+                             << (refinement ? refinement->changes.join(QLatin1Char(';'))
+                                            : QString())
+                             << "\"," << (refinement ? refinement->serverScore : 0.0) << ','
+                             << (refinement ? refinement->score : 0.0) << '\n';
                 deviationOut.flush();
                 measure(pair.id.toStdString() + " " + variant.name.toStdString() +
                         (stems ? " stems" : " mix") + ": " + report.reason.toStdString() +
@@ -1341,11 +1909,138 @@ TEST_F(CrateDecksG4Render, RendersAutoDJTransitions) {
 
                 pAutoDJ->toggleAutoDJ(false);
                 pAdapter.reset();
+                pStore.reset();
                 pAutoDJ.reset();
                 QCoreApplication::processEvents();
             }
         }
     }
+}
+
+// STEM-G2 (measurement plan §2): how often Decks' local refinement changes
+// the server's plan, and what it changes, over the edges of survey.py (given
+// as CRATE_DECKS_G4_PAIRS, with CRATE_DECKS_G4_DRY_RUN set), in Auto DJ's
+// context and with each track's own stems; with and without stem actions.
+TEST_F(CrateDecksG4Render, RefinerDryRun) {
+    const QJsonArray edges = m_pairs.value(QStringLiteral("edges")).toArray();
+    if (qEnvironmentVariable("CRATE_DECKS_G4_DRY_RUN").isEmpty() || edges.isEmpty() ||
+            stemsDir().isEmpty()) {
+        GTEST_SKIP() << "Set CRATE_DECKS_G4_DRY_RUN, CRATE_DECKS_G4_STEMS_DIR and "
+                        "CRATE_DECKS_G4_PAIRS to a survey";
+    }
+    config()->set(ConfigKey(QStringLiteral("[Auto DJ]"), QStringLiteral("Transition")),
+            ConfigValue(10));
+    Engine engine(config());
+    double nowMs = 0.0;
+    crate::AutoDJSmartMixAdapter::Options options;
+    options.pConfig = config();
+    options.install = false;
+    options.capabilitiesOf = [this](const QString&) {
+        return capabilities(false);
+    };
+    options.defaultEqOn = [](const QStringList&) {
+        return true;
+    };
+    options.pDirector = std::make_unique<crate::SmartMixDirector>(
+            std::make_unique<EngineClockEnvironment>(&nowMs));
+    const crate::AutoDJSmartMixAdapter adapter(std::move(options));
+    const crate::PlanContext context = adapter.contextFor(kServerId);
+    ASSERT_TRUE(context.localRefinement);
+
+    // The tracks' stems and lengths, from their sidecars
+    QHash<QString, crate::StemEvidence> evidence;
+    QHash<QString, qint64> durations;
+    QList<crate::PlanEdge> planEdges;
+    for (const QJsonValue& value : edges) {
+        const QJsonObject edge = value.toObject();
+        for (const char* side : {"outgoing", "incoming"}) {
+            const QString uid = edge.value(QLatin1String(side)).toString();
+            const QString path = edge.value(QLatin1String(side) + QStringLiteral("Path"))
+                                         .toString();
+            if (durations.contains(uid)) {
+                continue;
+            }
+            const auto info = crate::StemSidecar::readInfo(
+                    crate::StemSidecar::pathFor(stemCopyPath(uid, path)));
+            const auto levels = sidecarAnalysis(uid, path);
+            if (!info || !levels) {
+                durations.insert(uid, 0);
+                continue;
+            }
+            durations.insert(uid,
+                    std::llround(static_cast<double>(info->frames) * 1000.0 / info->sampleRate));
+            if (const auto stems = crate::StemEvidence::fromAnalysis(*levels)) {
+                evidence.insert(uid, *stems);
+            }
+        }
+        planEdges.append(crate::PlanEdge{edge.value(QStringLiteral("outgoing")).toString(),
+                edge.value(QStringLiteral("incoming")).toString(),
+                QString(),
+                QString()});
+    }
+    crate::PlanClient planClient(m_pClient);
+    constexpr qsizetype kBatch = 20;
+    for (qsizetype first = 0; first < planEdges.size(); first += kBatch) {
+        QSignalSpy finished(planClient.requestPlans(planEdges.mid(first, kBatch), context),
+                &crate::PlanFetch::finished);
+        ASSERT_TRUE(finished.wait(kNetworkWaitMs));
+    }
+
+    QJsonArray results;
+    int scored = 0;
+    int refined = 0;
+    int refinedWithStems = 0;
+    for (qsizetype i = 0; i < edges.size(); ++i) {
+        const QJsonObject edge = edges.at(i).toObject();
+        const crate::PlanEdge& planEdge = planEdges.at(i);
+        QJsonObject result{
+                {QStringLiteral("outgoing"), planEdge.outgoingTrackEntityUid},
+                {QStringLiteral("incoming"), planEdge.incomingTrackEntityUid},
+                {QStringLiteral("playlists"), edge.value(QStringLiteral("playlists"))},
+        };
+        const auto plan = planClient.cachedPlan(planEdge, context);
+        const qint64 outgoingMs = durations.value(planEdge.outgoingTrackEntityUid);
+        const qint64 incomingMs = durations.value(planEdge.incomingTrackEntityUid);
+        if (!plan || outgoingMs <= 0 || incomingMs <= 0) {
+            result.insert(QStringLiteral("skipped"),
+                    plan ? QStringLiteral("no stems") : QStringLiteral("no plan"));
+            results.append(result);
+            continue;
+        }
+        result.insert(QStringLiteral("serverPlan"), planJson(*plan));
+        crate::LocalRefiner::Input input;
+        input.plan = *plan;
+        input.outgoingDurationMs = outgoingMs;
+        input.incomingDurationMs = incomingMs;
+        if (evidence.contains(planEdge.outgoingTrackEntityUid)) {
+            input.outgoing = evidence.value(planEdge.outgoingTrackEntityUid);
+        }
+        if (evidence.contains(planEdge.incomingTrackEntityUid)) {
+            input.incoming = evidence.value(planEdge.incomingTrackEntityUid);
+        }
+        for (const bool stems : {false, true}) {
+            input.stemActions = stems;
+            const auto refinement = crate::LocalRefiner::refine(input);
+            result.insert(stems ? QStringLiteral("withStems") : QStringLiteral("withoutStems"),
+                    refinementJson(*plan, outgoingMs, incomingMs, refinement));
+            if (refinement && !stems) {
+                ++scored;
+                refined += refinement->refined ? 1 : 0;
+            }
+            if (refinement && stems) {
+                refinedWithStems += refinement->refined ? 1 : 0;
+            }
+        }
+        results.append(result);
+    }
+    QFile out(QDir(m_outDir).filePath(QStringLiteral("dry-run.json")));
+    ASSERT_TRUE(out.open(QIODevice::WriteOnly));
+    out.write(QJsonDocument(QJsonObject{{QStringLiteral("context"), context.toJson()},
+                                    {QStringLiteral("edges"), results}})
+                    .toJson());
+    measure("dry run: " + std::to_string(scored) + " of " + std::to_string(edges.size()) +
+            " edges scored; refined " + std::to_string(refined) + " without stem actions, " +
+            std::to_string(refinedWithStems) + " with them");
 }
 
 // G4b: Decks' check of the limits against the server's `limit_violations`
