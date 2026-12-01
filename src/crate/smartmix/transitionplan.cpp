@@ -95,8 +95,7 @@ constexpr double kLimitEpsilon = 1e-6;
 constexpr double kTruePeakToleranceDb = 1e-3;
 constexpr double kTempoAdjustmentFloor = 0.001;
 
-/// A plan's `policyLimits`. `rulesRevision` and `phraseLengths` are not
-/// read: no check uses them.
+/// A plan's `policyLimits`. `rulesRevision` is not read: no check uses it.
 Result<TransitionPlanLimits> limitsFromJson(const QJsonObject& object) {
     const QString path = kPath + QStringLiteral(".policyLimits");
     json::ObjectReader reader(object, path);
@@ -117,8 +116,25 @@ Result<TransitionPlanLimits> limitsFromJson(const QJsonObject& object) {
     limits.outgoingEarliestCueMs = reader.requiredInteger(u"outgoingEarliestCueMs");
     limits.outgoingLatestEndMs = reader.requiredInteger(u"outgoingLatestEndMs");
     limits.incomingLatestEndMs = reader.requiredInteger(u"incomingLatestEndMs");
+    const std::optional<QJsonValue> phraseLengths = object.contains(QStringLiteral("phraseLengths"))
+            ? std::optional<QJsonValue>(object.value(QStringLiteral("phraseLengths")))
+            : std::nullopt;
     if (!reader.ok()) {
         return reader.error();
+    }
+    if (phraseLengths && !phraseLengths->isNull()) {
+        if (!phraseLengths->isArray()) {
+            return Error::decode(path + QStringLiteral(".phraseLengths is not an array"));
+        }
+        const QJsonArray lengths = phraseLengths->toArray();
+        for (const QJsonValue& value : lengths) {
+            const double bars = value.toDouble(-1.0);
+            if (!value.isDouble() || bars < 1.0 || bars != std::floor(bars)) {
+                return Error::decode(path + QStringLiteral(".phraseLengths holds a bad length"));
+            }
+            limits.phraseLengths.append(static_cast<int>(bars));
+        }
+        std::sort(limits.phraseLengths.begin(), limits.phraseLengths.end());
     }
     if (limits.maxTransitionMs <= 0 || limits.maxLongBeatmatchMs < limits.maxTransitionMs) {
         return Error::decode(path + QStringLiteral(" has no room for a transition"));
@@ -510,6 +526,16 @@ QString toString(TransitionPlan::Mode mode) {
 
 QString toString(TransitionPlan::FallbackReason reason) {
     return nameOf(kFallbackReasons, reason);
+}
+
+QString transitionSource(TransitionPlan::Source source) {
+    switch (source) {
+    case TransitionPlan::Source::Server:
+        return QStringLiteral("deterministic");
+    case TransitionPlan::Source::DecksLocal:
+        return QStringLiteral("decks_local");
+    }
+    return QString();
 }
 
 } // namespace crate

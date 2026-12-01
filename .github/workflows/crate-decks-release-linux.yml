@@ -102,8 +102,13 @@ jobs:
             echo "FAIL: ${NOTES} is missing"
             exit 1
           fi
+          # A tag with a prerelease name (decks-v1.0.0-beta) is a prerelease
+          PRERELEASE=()
+          if [[ "${GITHUB_REF_NAME#decks-v}" == *-* ]]; then
+            PRERELEASE=(--prerelease)
+          fi
           if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release create "${GITHUB_REF_NAME}" --draft --verify-tag \
+            gh release create "${GITHUB_REF_NAME}" --draft --verify-tag "${PRERELEASE[@]}" \
               --title "Decks ${GITHUB_REF_NAME#decks-v}" --notes-file "${NOTES}"
           fi
           gh release upload "${GITHUB_REF_NAME}" release/* --clobber

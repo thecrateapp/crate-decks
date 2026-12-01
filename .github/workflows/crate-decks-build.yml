@@ -4,9 +4,10 @@
 # AppImage on Ubuntu 22.04, uploaded as workflow artifacts. develop.yml calls
 # it for pushes and pull requests, and crate-decks-release-linux.yml for the
 # decks-vX.Y.Z tags, which attaches the packages to a draft release; it can
-# also be started by hand. Both packages are started with --smoke-test, and
-# the .deb is installed next to Ubuntu's mixxx package (F9.PR1). The steps
-# follow the Ubuntu 24.04 and AppImage entries of Mixxx's build.yml.
+# also be started by hand. Both packages are started with --smoke-test, which
+# also separates a short file with the ONNX Runtime they bundle, and the .deb
+# is installed next to Ubuntu's mixxx package (F9.PR1). The steps follow the
+# Ubuntu 24.04 and AppImage entries of Mixxx's build.yml.
 
 name: Crate Decks build
 
@@ -42,6 +43,10 @@ jobs:
         # Fails when a merge from Mixxx adds a string that names Mixxx and
         # res/crate-brand/mixxx-strings.json does not list it yet
         run: python3 -m pytest -p no:cacheprovider tools/crate-brand
+
+      - name: "Test the stems fetch scripts"
+        # ONNX Runtime for the packages and the model for their smoke test
+        run: python3 -m pytest -p no:cacheprovider tools/crate-stems/test_fetch.py
 
   build:
     permissions:
@@ -117,6 +122,12 @@ jobs:
       - name: "Set up build environment"
         run: ${{ matrix.buildenv_script }} setup
 
+      - name: "Fetch ONNX Runtime"
+        # The CPU build that both packages bundle for local stem separation
+        # (MIT), pinned by version and SHA-256, with its provider bridge for
+        # the CUDA library that Decks downloads when the system has CUDA
+        run: python3 tools/crate-stems/fetch_onnxruntime.py linux-x64 "${{ runner.temp }}/onnxruntime"
+
       - name: "Restore ccache cache"
         # Caches are only saved by push builds (see "Save ccache cache").
         # Pull requests read the caches of their base branch.
@@ -155,7 +166,13 @@ jobs:
           -DQTKEYCHAIN=ON
           -DVINYLCONTROL=ON
           -DCRATE=ON
+          -DONNXRUNTIME_ROOT="${{ runner.temp }}/onnxruntime"
           -L
+
+      - name: "Check that local separation is built"
+        # CRATE_INFERENCE turns itself off without ONNX Runtime; a package
+        # must not
+        run: grep -qx 'CRATE_INFERENCE:BOOL=ON' build/CMakeCache.txt
 
       - name: "Set up gcc problem matcher"
         uses: ammaraskar/gcc-problem-matcher@0.3.0
@@ -222,11 +239,23 @@ jobs:
         run: |
           cmake --install build --prefix "$RUNNER_TEMP/install"
           python3 tools/crate-brand/check_install.py "$RUNNER_TEMP/install"
+          # ONNX Runtime and its licence, in Decks' own folders
+          test -f "$RUNNER_TEMP/install/lib/crate-decks/libonnxruntime.so.1"
+          # Its provider bridge, for the CUDA library downloaded on first use
+          test -f "$RUNNER_TEMP/install/lib/crate-decks/libonnxruntime_providers_shared.so"
+          test -f "$RUNNER_TEMP/install/share/doc/crate-decks/onnxruntime/LICENSE"
+          test -f "$RUNNER_TEMP/install/share/doc/crate-decks/onnxruntime/ThirdPartyNotices.txt"
 
       - name: "Package"
         if: matrix.cpack_generator != null
         working-directory: build
         run: cpack -G ${{ matrix.cpack_generator }} -V
+
+      - name: "Download the separation model"
+        # For --smoke-test-stems. Decks downloads it on first use, after
+        # asking; it is not in the packages
+        if: matrix.cpack_generator != null
+        run: python3 tools/crate-stems/fetch_model.py "${{ runner.temp }}/model/htdemucs-onnx-1.onnx"
 
       - name: "Upload AppImage"
         # A workflow artifact only: crate-decks-release-linux.yml attaches
@@ -314,18 +343,26 @@ jobs:
       - name: "Smoke test the AppImage with --smoke-test"
         # A whole start of the packaged application on a new settings
         # folder: resources, database, skin and shutdown
-        # (src/crate/smoketest.h). The AppImage prints the result and exits
-        # with 0 only if the folder holds the settings, the database and the
-        # log; check them here too.
+        # (src/crate/smoketest.h), and the separation of five seconds of
+        # audio with the ONNX Runtime the AppImage bundles
+        # (src/crate/stems/stemsmoketest.h). The AppImage prints the result
+        # and exits with 0 only if the folder holds the settings, the
+        # database and the log and the stems are right; check them here too.
         if: matrix.cpack_generator == 'AppImage'
         run: |
+          set -o pipefail
           APPIMAGE=$(ls build/*.AppImage | head -1)
           SETTINGS=$(mktemp -d)
-          APPIMAGE_EXTRACT_AND_RUN=1 timeout 300 "${APPIMAGE}" --smoke-test --settingsPath "${SETTINGS}"
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 600 "${APPIMAGE}" --smoke-test --settingsPath "${SETTINGS}" \
+            --smoke-test-stems "${{ runner.temp }}/model/htdemucs-onnx-1.onnx" \
+            --smoke-test-stems-audio src/test/stems/stem01/sin_mainmix.wav | tee "$RUNNER_TEMP/appimage-smoke.log"
           ls -la "${SETTINGS}"
           for file in crate-decks.cfg crate-decks.sqlite crate-decks.log; do
             test -s "${SETTINGS}/${file}" || { echo "FAIL: ${file} missing"; exit 1; }
           done
+          # The bundled ONNX Runtime, not one of the system
+          grep -E "^Stems smoke test: ONNX Runtime 1\.[0-9.]+ from .*/lib/crate-decks/libonnxruntime\.so\.1$" "$RUNNER_TEMP/appimage-smoke.log"
+          grep -q "^Stems smoke test: passed" "$RUNNER_TEMP/appimage-smoke.log"
           echo "SMOKE TEST OK"
         env:
           QT_QPA_PLATFORM: offscreen
@@ -375,8 +412,9 @@ jobs:
 
       - name: "Smoke test the installed .deb"
         # Decks starts as Decks, with the version that names the .deb,
-        # passes the whole smoke start and leaves the home folder alone;
-        # Mixxx still starts from the same system.
+        # passes the whole smoke start, separates five seconds of audio with
+        # the ONNX Runtime the .deb installs, and leaves the home folder
+        # alone; Mixxx still starts from the same system.
         if: matrix.cpack_generator == 'DEB'
         run: |
           timeout 60 crate-decks --version | tee "$RUNNER_TEMP/decks-version.log"
@@ -387,7 +425,12 @@ jobs:
             exit 1
           fi
           SETTINGS=$(mktemp -d)
-          timeout 300 crate-decks --smoke-test --settingsPath "${SETTINGS}"
+          set -o pipefail
+          timeout 600 crate-decks --smoke-test --settingsPath "${SETTINGS}" \
+            --smoke-test-stems "${{ runner.temp }}/model/htdemucs-onnx-1.onnx" \
+            --smoke-test-stems-audio src/test/stems/stem01/sin_mainmix.wav | tee "$RUNNER_TEMP/deb-smoke.log"
+          grep -E "^Stems smoke test: ONNX Runtime 1\.[0-9.]+ from /usr/lib/crate-decks/libonnxruntime\.so\.1$" "$RUNNER_TEMP/deb-smoke.log"
+          grep -q "^Stems smoke test: passed" "$RUNNER_TEMP/deb-smoke.log"
           ls -la "${SETTINGS}"
           for file in crate-decks.cfg crate-decks.sqlite crate-decks.log; do
             test -s "${SETTINGS}/${file}" || { echo "FAIL: ${file} missing"; exit 1; }

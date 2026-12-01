@@ -178,6 +178,42 @@ TEST_F(HistoryReporterTest, EmitsPlayEventOnTrackChange) {
     EXPECT_EQ(QUuid::Random, clientEventId.version());
 }
 
+// A track a Smart Mix transition brought in says how its transition was
+// planned (server S6, STEM-D10): `decks_local` for Decks' local refinement.
+TEST_F(HistoryReporterTest, SendsTheTransitionSourceOfASmartMixEntry) {
+    // The outbox sends one event at a time: each is answered
+    const auto answered = [this] {
+        const auto events = sentTo(kPlayEventsPath);
+        if (!events.isEmpty() && !events.last().pReply->isFinished()) {
+            events.last().pReply->respond(200, QByteArrayLiteral(R"({"ok": true, "id": 1})"));
+        }
+    };
+    const TrackPointer pA = crateTrack(kUidA, QStringLiteral("Windowlicker"));
+    m_pReporter->setPlayingTrack(pA);
+    advance(100s);
+    // The director starts B before it takes the air
+    const TrackPointer pB = crateTrack(kUidB, QStringLiteral("Flim"));
+    m_pReporter->noteTransition(pB, QStringLiteral("decks_local"));
+    m_pReporter->setPlayingTrack(pB);
+    answered();
+    advance(100s);
+    // A transition noted once its track is on air still counts
+    m_pReporter->setPlayingTrack(pA);
+    answered();
+    m_pReporter->noteTransition(pA, QStringLiteral("deterministic"));
+    advance(100s);
+    m_pReporter->setPlayingTrack(pB);
+
+    const auto events = sentTo(kPlayEventsPath);
+    ASSERT_EQ(3, events.size());
+    EXPECT_FALSE(bodyOf(events[0]).contains(QStringLiteral("transition_source")));
+    EXPECT_EQ(kUidB, bodyOf(events[1]).value(QStringLiteral("track_entity_uid")).toString());
+    EXPECT_EQ(QStringLiteral("decks_local"),
+            bodyOf(events[1]).value(QStringLiteral("transition_source")).toString());
+    EXPECT_EQ(QStringLiteral("deterministic"),
+            bodyOf(events[2]).value(QStringLiteral("transition_source")).toString());
+}
+
 TEST_F(HistoryReporterTest, SkipsBelowThreshold) {
     m_pReporter->setPlayingTrack(crateTrack(kUidA, QStringLiteral("Windowlicker")));
     advance(29s);

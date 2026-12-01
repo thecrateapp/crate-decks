@@ -21,6 +21,33 @@ QString argumentsError(bool settingsPathSet) {
             "never writes to the default settings folder");
 }
 
+QString stemsArgumentsError(bool smokeTest, const QString& modelPath, const QString& audioPath) {
+    if (modelPath.isEmpty() && audioPath.isEmpty()) {
+        return {};
+    }
+    if (!smokeTest) {
+        return QStringLiteral("--smoke-test-stems only runs with --smoke-test");
+    }
+    if (modelPath.isEmpty() || audioPath.isEmpty()) {
+        return QStringLiteral(
+                "--smoke-test-stems needs the model and --smoke-test-stems-audio "
+                "the audio file to separate");
+    }
+    for (const QString& path : {modelPath, audioPath}) {
+        if (!QFileInfo(path).isFile()) {
+            return QStringLiteral("--smoke-test-stems: no file %1")
+                    .arg(QDir::toNativeSeparators(path));
+        }
+    }
+#ifdef __CRATE_INFERENCE__
+    return {};
+#else
+    return QStringLiteral(
+            "--smoke-test-stems: this build has no local separation (no ONNX "
+            "Runtime)");
+#endif
+}
+
 QStringList expectedSettingsFiles() {
     return {
             QStringLiteral(MIXXX_SETTINGS_FILE),
@@ -59,6 +86,11 @@ bool DialogDismisser::eventFilter(QObject* pWatched, QEvent* pEvent) {
 }
 
 int result(const QString& settingsPath, int exitCode) {
+    if (exitCode == kStemsFailedExitCode) {
+        std::fprintf(stdout, "Smoke test FAILED: the separation failed\n");
+        std::fflush(stdout);
+        return exitCode;
+    }
     if (exitCode != 0) {
         std::fprintf(stdout, "Smoke test FAILED: the start ended with code %d\n", exitCode);
         std::fflush(stdout);

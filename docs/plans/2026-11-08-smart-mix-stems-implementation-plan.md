@@ -370,6 +370,43 @@ Diego: "los stems que vayan solo si el cliente es Decks" (STEM-D5). Listen's `li
   - `resumes a partial download`;
   - `never stores outside the data directory`.
 
+### ST4.PR3 · ONNX Runtime in the packages
+
+Decided by Diego on 2026-11-30: the first release ships stems complete, so local separation must work right after installing the AppImage, the `.deb`, the DMGs and the MSI. The model still downloads on first use, after the question (Diego, 2026-11-12).
+
+- **What each package bundles.** ONNX Runtime's CPU build (MIT) from Microsoft's NuGet package `Microsoft.ML.OnnxRuntime`, pinned by version and SHA-256 in `tools/crate-stems/fetch_onnxruntime.py`, which lays it out as `ONNXRUNTIME_ROOT`. 1.31.1 everywhere except the Intel DMG, which gets 1.23.2, the last release with a macOS x86_64 build (and, since ST4.PR4, the MSI, which gets the DirectML build 1.24.4). No proprietary GPU runtime is bundled (CUDA, TensorRT and DirectML are other packages):
+  - macOS: CPU and CoreML, a system framework; on Apple silicon also WebGPU over Metal, built into that library.
+  - Linux and Windows: CPU in this PR. Their GPU paths are ST4.PR4.
+- **Loaded at run time, not linked** (`crate::OnnxRuntimeLibrary` in `src/crate/inference/inferenceruntime.{h,cpp}`, with `ORT_API_MANUAL_INIT`). The library looks for its file where the packages install it, relative to the executable (next to it on Windows, `Contents/Frameworks` in the bundle, `lib/crate-decks/` on Linux), then where the build found it (development builds and `mixxx-test`). The bundled libraries need macOS 14 (Apple silicon) and 13.4 (Intel) while Decks supports macOS 11: linked, they would stop Decks from starting there. Loaded, a machine where they do not load starts Decks without local separation, and `AppStemSeparator` offers no model download there.
+- **Licence.** ONNX Runtime's `LICENSE` and `ThirdPartyNotices.txt` are installed with the other licences (`onnxruntime/`), About credits it, and `CRATE.md` says what is bundled.
+- **Proof in CI.** `--smoke-test` grows `--smoke-test-stems <model> --smoke-test-stems-audio <file>` (`src/crate/stems/stemsmoketest.{h,cpp}`): once the window is up, the installed package separates `src/test/stems/stem01/sin_mainmix.wav` (5 s) with the htdemucs model of `models-htdemucs-onnx-1` (`tools/crate-stems/fetch_model.py`, URL and hash from `ModelStore::builtInManifest()`) on the CPU, prints the ONNX Runtime it loaded and every provider's status, and exits with 4 if the stems are missing, not finite or silent. Every package job runs it on the installed package and checks that the library is the bundled one (and, on macOS, that CoreML is available). A build without ONNX Runtime rejects the option, and each package job checks `CRATE_INFERENCE=ON` after configuring.
+
+**Tests:**
+- `inferenceruntime_test.cpp`: `loads ONNX Runtime at run time`, `looks for the bundled library before the build one`, `reports a library that does not load`.
+- `appstemseparator_test.cpp`: `offers nothing when ONNX Runtime does not load`.
+- `stemsmoketest_test.cpp`: the stems checks (complete, finite, not silent) and a smoke separation with a mock model.
+- `smoketest_test.cpp`: the new options, and a build without local separation rejecting them.
+
+### ST4.PR4 · GPU providers in the packages (downloaded, never bundled)
+
+Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU everywhere, CoreML on macOS (a system framework). No proprietary GPU runtime is inside any package. After ST4.PR3, in its own PR:
+
+- **Linux CUDA.** Decks never installs CUDA. When the system already has CUDA 13 and cuDNN 9 (installed by the user with the NVIDIA driver and toolkit), Decks detects them (ST4.PR1) and, once, downloads ONNX Runtime's CUDA provider library (MIT) to its data folder, then separates on the GPU. Otherwise it uses the CPU, without asking.
+- **Windows DirectML.** The MSI ships the ONNX Runtime build that can use DirectML (MIT). `DirectML.dll` itself is downloaded on the first stem separation, after a question that shows its size, in the same dialog as the model question of ST5.PR2 (one dialog). Accepted: it is stored in Decks' data folder and used from then on. Declined: CPU.
+- **Downloads** go through `ModelStore` (size and SHA-256, resume, the data folder), with a fallback to the CPU on any failure and the reason logged.
+- **Tests:** detection and fallback with fakes (`InferenceSystem`, the mocked network). CI keeps the CPU smoke separation of ST4.PR3 on every package.
+
+**Implemented (ST4.PR4, 2026-11-30)**, branch `feat/decks-gpu-providers`. How, and what changed against the text above:
+
+- **Where the downloads come from.** Microsoft's own NuGet packages, pinned in `ModelStore::builtInManifest()` by URL, size and SHA-256 of the file. A NuGet package is a ZIP archive: `ModelStore` downloads only the compressed bytes of the one file (an HTTP Range request, resumable), inflates them with zlib on a worker thread and checks the result (`ModelManifestEntry::archiveMember`, `fileName` for the exact name the loader needs). `tools/crate-stems/archive_member.py` prints the pinned values. Nothing is published by Decks.
+  - Linux: `libonnxruntime_providers_cuda.so` from `Microsoft.ML.OnnxRuntime.Gpu.Linux` 1.31.1, the version of the bundled ONNX Runtime: 231 MB to download, 284 MB installed.
+  - Windows: `DirectML.dll` from `Microsoft.AI.DirectML` 1.15.4, the version the bundled ONNX Runtime depends on: 9 MB to download, 18.5 MB installed.
+- **Linux keeps the CPU build.** The packages do not need ONNX Runtime's GPU build of the main library: the CUDA provider library exports the plugin entry points (`CreateEpFactories`), so the CPU build registers it from Decks' data folder (`RegisterExecutionProviderLibrary`, as the WebGPU plugin of ST4.PR1) through its provider bridge, `libonnxruntime_providers_shared.so`, which the packages now bundle. Measured on an RTX 4060 laptop with CUDA 13 and cuDNN 9 from NVIDIA's wheels: the tiny fixture runs on CUDA through the downloaded library (`GpuRunsTinyOnnxFixtureOnTheDownloadedCudaLibrary`, with `CRATE_TEST_GPU=1` and `CRATE_TEST_CUDA_PROVIDER_DIR`).
+- **Windows ships ONNX Runtime 1.24.4.** Microsoft's DirectML build of ONNX Runtime stops at 1.24.4 (`Microsoft.ML.OnnxRuntime.DirectML`), so the MSI carries that one instead of the CPU build 1.31.1. It loads `DirectML.dll` only when a session asks for DirectML (delay-loaded); Decks loads the downloaded one first from its data folder, so the older copy of System32 is never used.
+- **The question.** `AppStemSeparator::DownloadQuestion` lists the model (when missing) and DirectML (when it would be used), and `CrateServerFeature::confirmModelDownload()` shows one dialog: both, DirectML alone ("Separate stems on the GPU?", "Use the CPU"), or the model alone. CUDA's library has no question; when the model is missing too, the model's question stands for both.
+- **When.** The GPU download is decided once per run, before the first separation and only with the GPU preference on and no GPU provider available. After it, the runtime detects the providers again (`InferenceRuntime::forgetProviders()`).
+- **TEST_GAP:** DirectML on a real GPU, which needs Windows hardware; CI builds the DirectML path and checks that the MSI waits for `DirectML.dll` without shipping it.
+
 ---
 
 ## ST5 · Crate Decks: separation, sidecar, analysis and sync
@@ -483,6 +520,24 @@ Diego: "los stems que vayan solo si el cliente es Decks" (STEM-D5). Listen's `li
   - `rejects tempo, gain and duration outside the limits`.
 - `smartmixdirector_refinement_test.cpp`:
   - `never switches plans in Preparing or Running`.
+
+**Implemented (ST7, 2026-11-30).** Branch `feat/decks-local-refinement`, on `main` before ST6.PR2.
+
+- **Evidence:** `crate::StemEvidence` reads where each track has drums, bass and vocals from its `stem-analysis/1` levels, with the server's presence cuts (`STEM_PRESENCE_CUTS`) on a 1.25 s mean instead of a phrase mean. ST5 does not keep the local analysis, so `crate::StemEvidenceStore` (`src/crate/smartmix/stemevidencestore.{h,cpp}`) computes it from the track's valid sidecar (`analyzeStemSidecar()`, the same `StemAnalyzer`), on a worker thread, once per sidecar, for the last 16 tracks. It covers server stems and local separations alike: it reads what the decks play. Auto DJ asks for it whenever it asks for the next plans.
+- **`LocalRefiner`:** the server's v3 score, with its weights (`CandidateWeights`), on the candidate's breakdown; its stem terms (voice on voice, bass on bass, drums-only entry, vocal-free exit) are measured every 50 ms of the transition as the director plays it (`curves.h`). Without evidence it scores exactly as the server (`ScoresAsTheServerWithoutLocalEvidence`). Options: each menu entry, its length stepped along the server's `phraseLengths` (Decks now reads them; from the same cue, unless the menu has that window), and, on decks that play stems, the three stem actions. Actions only remove a measured collision (they earn no bonus), and each change costs 0.01. Every option passes `PlanValidator`; the server's plan stays unless one scores higher.
+- **`PlanValidator`:** `no_policy_limits`, `does_not_fit`, the server's `limit_violations` codes, and three codes for stem actions that do not suit the plan.
+- **D15:** `SmartMixDirector::refine()` takes a refinement only while Armed, before the incoming deck is prepared; a held (prepared) transition is final. Auto DJ refines the plan it handed the director as soon as both tracks' evidence is known; the assistant refines the plan it shows (and the director's, while Armed).
+- **Plan view:** the assistant's head reads `SMART MIX · LOCAL` for a refinement, the planner row ends in `local`, and the mode row names the stem actions.
+- **`transition_source`:** the incoming track's play event carries `deterministic` or `decks_local` (`HistoryReporter::noteTransition()`, when the director starts the incoming deck).
+- **Stem actions:** `LocalRefiner` picks them and `TransitionPlan::stemActions` carries them, but none is picked until the decks play stems: `deckPlaysStems` and the director's execution come with ST6 (ST6.PR2 executes `TransitionPlan::stemActions`).
+- **Tests:** `localrefiner_test.cpp` (8), `planvalidator_test.cpp` (5), `smartmixdirector_refinement_test.cpp` (4), `stemevidencestore_test.cpp` (3), `CrateSmartMixAssistTest.ShowsALocalRefinementOfThePlan`, `HistoryReporterTest.SendsTheTransitionSourceOfASmartMixEntry` and `CrateTransitionPlanTest.ReadsPhraseLengthsShortestFirst`.
+
+**Where the code differs from this plan (for Diego):**
+- **Phrase shifts** (SM3-D1, −1/0/+1) are not made locally: neither the plan nor Decks' `MixProfile` carries phrase boundaries. The menu already spans the neighbouring phrases (its entries differ in `outgoingPhrase` and `incomingPhrase`), so choosing an entry is the shift. Proposal: keep it so; if explicit shifts are wanted, the server adds each candidate's phrase spans to `candidates`.
+- **Length steps** keep the server's alignment, harmonic, stability and position of the original length; STEM-G2 measures whether that approximation holds (measurement plan, question 4).
+- **`transition_source` is not stored:** the server accepts the field and drops it since the AI refinement went (`test_play_event_ignores_transition_source` in the monorepo). Storing `decks_local` is a server change outside S1–S7. Proposal: add it to S6 (an optional `transition_source` of `deterministic` or `decks_local` stored with the play event) in the next server release.
+
+TEST_GAP: whether the refinement sounds better is STEM-G2's question, on rendered transitions ([measurement plan](2026-11-30-stem-g2-measurement-plan.md)).
 
 **Gate STEM-G2 (Diego):** stems playback and local refinement in a real set, with a real DJ setup.
 

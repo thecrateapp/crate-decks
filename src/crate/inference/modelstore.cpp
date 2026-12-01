@@ -1,5 +1,7 @@
 #include "crate/inference/modelstore.h"
 
+#include <zlib.h>
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -15,6 +17,7 @@
 #include <QSqlQuery>
 #include <QTimer>
 #include <QtConcurrentRun>
+#include <array>
 #include <optional>
 
 #include "util/db/dbconnectionpooled.h"
@@ -30,10 +33,12 @@ const QString kModelsDirectoryName = QStringLiteral("models");
 const QString kPartSuffix = QStringLiteral(".part");
 // Names and versions end up in file names: no separators, no leading dot.
 const QRegularExpression kSafeName(QStringLiteral("^[a-z0-9][a-z0-9._-]{0,63}$"));
-const QRegularExpression kSafeFileName(QStringLiteral("^[a-z0-9][a-z0-9._-]{0,150}$"));
+// Exact names of provider libraries have capitals ("DirectML.dll")
+const QRegularExpression kSafeFileName(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$"));
 const QRegularExpression kSafeSuffix(QStringLiteral("^[a-z0-9]{1,8}$"));
 const QRegularExpression kSha256(QStringLiteral("^[0-9a-f]{64}$"));
 const QRegularExpression kContentRange(QStringLiteral("^bytes ([0-9]+)-([0-9]+)/([0-9]+|\\*)$"));
+const QString kInflatingSuffix = QStringLiteral(".inflating");
 constexpr int kTransferTimeoutMs = 30000;
 constexpr qint64 kHashChunkBytes = 1024 * 1024;
 
@@ -55,12 +60,28 @@ QString validationError(const ModelManifestEntry& entry) {
     if (entry.size <= 0) {
         return QStringLiteral("Invalid model size");
     }
+    if (!entry.fileName.isEmpty() && !kSafeFileName.match(entry.fileName).hasMatch()) {
+        return QStringLiteral("Invalid model file name");
+    }
+    if (entry.archiveMember &&
+            (entry.archiveMember->dataOffset < 0 || entry.archiveMember->compressedSize <= 0)) {
+        return QStringLiteral("Invalid place in the archive");
+    }
     return QString();
+}
+
+/// The bytes that a download of the entry fetches: the compressed member
+/// of an archive, or the whole file.
+qint64 downloadSize(const ModelManifestEntry& entry) {
+    return entry.archiveMember ? entry.archiveMember->compressedSize : entry.size;
 }
 
 /// `<name>-<version>` plus the suffix of the address, e.g.
 /// "htdemucs-onnx-1.onnx". Only for a valid entry.
 QString fileNameFor(const ModelManifestEntry& entry) {
+    if (!entry.fileName.isEmpty()) {
+        return entry.fileName;
+    }
     const QString suffix = QFileInfo(entry.url.path()).suffix().toLower();
     QString fileName = entry.name + QLatin1Char('-') + entry.version;
     if (kSafeSuffix.match(suffix).hasMatch()) {
@@ -85,6 +106,89 @@ QByteArray sha256OfFile(const QString& path) {
         hash.addData(chunk);
     }
     return hash.result().toHex();
+}
+
+/// A downloaded file, checked on a worker thread.
+struct CheckedFile {
+    /// The file to install: the download itself, or the member inflated
+    /// from it.
+    QString path;
+    QByteArray sha256;
+    qint64 size = 0;
+    /// Why it could not be read or inflated.
+    QString error;
+};
+
+CheckedFile checkDownload(const QString& partPath) {
+    CheckedFile checked;
+    checked.path = partPath;
+    checked.sha256 = sha256OfFile(partPath);
+    checked.size = QFileInfo(partPath).size();
+    if (checked.sha256.isEmpty()) {
+        checked.error = QStringLiteral("Cannot read %1").arg(partPath);
+    }
+    return checked;
+}
+
+/// Inflates the raw deflate stream in `partPath` to `outputPath`, hashing
+/// what it writes, and stops beyond `maxSize` bytes. Runs on a worker
+/// thread.
+CheckedFile inflateDownload(const QString& partPath, const QString& outputPath, qint64 maxSize) {
+    CheckedFile checked;
+    checked.path = outputPath;
+    QFile input(partPath);
+    QFile output(outputPath);
+    if (!input.open(QIODevice::ReadOnly) ||
+            !output.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        checked.error = QStringLiteral("Cannot inflate %1").arg(partPath);
+        return checked;
+    }
+    z_stream stream{};
+    // Negative window bits: a raw deflate stream, as in a ZIP archive
+    if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) {
+        checked.error = QStringLiteral("Cannot inflate %1").arg(partPath);
+        return checked;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    std::array<char, 256 * 1024> buffer;
+    int status = Z_OK;
+    while (status != Z_STREAM_END && checked.error.isEmpty()) {
+        QByteArray chunk = input.read(kHashChunkBytes);
+        if (chunk.isEmpty()) {
+            checked.error = QStringLiteral("The compressed file ends too soon");
+            break;
+        }
+        stream.next_in = reinterpret_cast<Bytef*>(chunk.data());
+        stream.avail_in = static_cast<uInt>(chunk.size());
+        do {
+            stream.next_out = reinterpret_cast<Bytef*>(buffer.data());
+            stream.avail_out = static_cast<uInt>(buffer.size());
+            status = inflate(&stream, Z_NO_FLUSH);
+            if (status != Z_OK && status != Z_STREAM_END) {
+                checked.error = QStringLiteral("The compressed file is damaged");
+                break;
+            }
+            const qint64 produced = static_cast<qint64>(buffer.size() - stream.avail_out);
+            checked.size += produced;
+            if (checked.size > maxSize) {
+                checked.error = QStringLiteral("The file is larger than the manifest says");
+                break;
+            }
+            hash.addData(QByteArrayView(buffer.data(), produced));
+            if (output.write(buffer.data(), produced) != produced) {
+                checked.error = QStringLiteral("Cannot write %1").arg(outputPath);
+                break;
+            }
+        } while (stream.avail_out == 0 && status != Z_STREAM_END);
+    }
+    inflateEnd(&stream);
+    output.close();
+    if (!checked.error.isEmpty()) {
+        QFile::remove(outputPath);
+        return checked;
+    }
+    checked.sha256 = hash.result().toHex();
+    return checked;
 }
 
 struct InstalledModel {
@@ -171,7 +275,41 @@ QList<ModelManifestEntry> ModelStore::builtInManifest() {
     htdemucs.sha256 = QByteArrayLiteral(
             "808790c0f71069e6fa42572bc5b97752add35a49b4c40559098d92bc342d6a08");
     htdemucs.size = 174273757;
-    return {htdemucs};
+    QList<ModelManifestEntry> manifest{htdemucs};
+#if defined(Q_OS_LINUX)
+    // ONNX Runtime's CUDA provider library (MIT), from Microsoft's NuGet
+    // package of the GPU build that matches the bundled ONNX Runtime
+    // (1.31.1). Only when the system has CUDA 13 and cuDNN 9 (ST4.PR4).
+    ModelManifestEntry cuda;
+    cuda.name = kCudaProviderModel;
+    cuda.version = QStringLiteral("1.31.1");
+    cuda.url = QUrl(QStringLiteral(
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/"
+            "1.31.1/microsoft.ml.onnxruntime.gpu.linux.1.31.1.nupkg"));
+    cuda.fileName = QStringLiteral("libonnxruntime_providers_cuda.so");
+    cuda.archiveMember = ModelArchiveMember{13098037, 231296218};
+    cuda.sha256 = QByteArrayLiteral(
+            "4aef328b5256ed7479ef268d5a2a157bbd64f691bdf78759a2b365f4348dd5d2");
+    cuda.size = 284011000;
+    manifest.append(cuda);
+#elif defined(Q_OS_WIN)
+    // DirectML.dll from Microsoft's NuGet package, the version that the
+    // bundled ONNX Runtime DirectML build (1.24.4) depends on. Only after a
+    // question (ST4.PR4).
+    ModelManifestEntry directMl;
+    directMl.name = kDirectMlModel;
+    directMl.version = QStringLiteral("1.15.4");
+    directMl.url = QUrl(QStringLiteral(
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/"
+            "1.15.4/microsoft.ai.directml.1.15.4.nupkg"));
+    directMl.fileName = QStringLiteral("DirectML.dll");
+    directMl.archiveMember = ModelArchiveMember{142873434, 9332741};
+    directMl.sha256 = QByteArrayLiteral(
+            "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1");
+    directMl.size = 18527776;
+    manifest.append(directMl);
+#endif
+    return manifest;
 }
 
 ModelStore::ModelStore(const QList<ModelManifestEntry>& manifest,
@@ -269,7 +407,7 @@ void ModelStore::download(const QString& name) {
     // Stat the part file again: the check above may have removed it
     const QFileInfo partLeft(pDownload->partPath);
     pDownload->offset = partLeft.exists() ? partLeft.size() : 0;
-    if (pDownload->offset > pEntry->size) {
+    if (pDownload->offset > downloadSize(*pEntry)) {
         pDownload->offset = 0;
     }
     pDownload->file.setFileName(pDownload->partPath);
@@ -283,7 +421,7 @@ void ModelStore::download(const QString& name) {
     }
     Download* const pStarted = pDownload.get();
     m_downloads.emplace(name, std::move(pDownload));
-    if (pStarted->offset == pEntry->size) {
+    if (pStarted->offset == downloadSize(*pEntry)) {
         // Downloaded in an earlier run, not checked yet.
         pStarted->file.close();
         verify(pStarted);
@@ -294,7 +432,16 @@ void ModelStore::download(const QString& name) {
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
             QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(kTransferTimeoutMs);
-    if (pStarted->offset > 0) {
+    if (pEntry->archiveMember) {
+        // Only the member's compressed bytes, from where the partial file
+        // ends
+        const qint64 first = pEntry->archiveMember->dataOffset + pStarted->offset;
+        const qint64 last =
+                pEntry->archiveMember->dataOffset + pEntry->archiveMember->compressedSize - 1;
+        request.setRawHeader("Range",
+                QByteArrayLiteral("bytes=") + QByteArray::number(first) + '-' +
+                        QByteArray::number(last));
+    } else if (pStarted->offset > 0) {
         request.setRawHeader("Range",
                 QByteArrayLiteral("bytes=") + QByteArray::number(pStarted->offset) + '-');
     }
@@ -337,19 +484,28 @@ void ModelStore::onReadyRead(Download* pDownload) {
     if (!pDownload->statusChecked) {
         pDownload->statusChecked = true;
         const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const std::optional<ModelArchiveMember>& member = pDownload->entry.archiveMember;
         if (status == 206) {
             const QRegularExpressionMatch range = kContentRange.match(
                     QString::fromLatin1(pReply->rawHeader("Content-Range")));
+            // The total is the archive's, which the manifest does not pin
             const bool totalMatches = range.hasMatch() &&
-                    (range.captured(3) == QLatin1String("*") ||
+                    (member || range.captured(3) == QLatin1String("*") ||
                             range.captured(3).toLongLong() == pDownload->entry.size);
-            if (!range.hasMatch() || range.captured(1).toLongLong() != pDownload->offset ||
+            const qint64 firstExpected =
+                    (member ? member->dataOffset : 0) + pDownload->offset;
+            if (!range.hasMatch() || range.captured(1).toLongLong() != firstExpected ||
                     !totalMatches) {
                 pDownload->error = QStringLiteral("The server sent another part of the file");
                 pDownload->discardPart = true;
                 pReply->abort();
                 return;
             }
+        } else if (status == 200 && member) {
+            // The whole archive would come, hundreds of MB of it
+            pDownload->error = QStringLiteral("The server does not send parts of the archive");
+            pReply->abort();
+            return;
         } else if (status == 200) {
             if (pDownload->offset > 0) {
                 // The server ignored the Range: the whole file comes again.
@@ -364,7 +520,7 @@ void ModelStore::onReadyRead(Download* pDownload) {
     if (pDownload->ignoreBody) {
         return;
     }
-    if (pDownload->offset + pDownload->received + data.size() > pDownload->entry.size) {
+    if (pDownload->offset + pDownload->received + data.size() > downloadSize(pDownload->entry)) {
         pDownload->error = QStringLiteral("The file is larger than the manifest says");
         pDownload->discardPart = true;
         pReply->abort();
@@ -379,7 +535,7 @@ void ModelStore::onReadyRead(Download* pDownload) {
     pDownload->received += data.size();
     emit downloadProgress(pDownload->entry.name,
             pDownload->offset + pDownload->received,
-            pDownload->entry.size);
+            downloadSize(pDownload->entry));
 }
 
 void ModelStore::onReplyFinished(Download* pDownload) {
@@ -403,10 +559,10 @@ void ModelStore::onReplyFinished(Download* pDownload) {
         error = QStringLiteral("The download failed: %1").arg(pReply->errorString());
     } else if (error.isEmpty() && status != 200 && status != 206) {
         error = QStringLiteral("The download failed with HTTP %1").arg(status);
-    } else if (error.isEmpty() && bytes != pDownload->entry.size) {
+    } else if (error.isEmpty() && bytes != downloadSize(pDownload->entry)) {
         error = QStringLiteral("The download stopped at %1 of %2 bytes")
                         .arg(bytes)
-                        .arg(pDownload->entry.size);
+                        .arg(downloadSize(pDownload->entry));
     }
     if (!error.isEmpty()) {
         if (pDownload->discardPart) {
@@ -422,39 +578,63 @@ void ModelStore::onReplyFinished(Download* pDownload) {
 void ModelStore::verify(Download* pDownload) {
     const QString name = pDownload->entry.name;
     const quint64 id = pDownload->id;
-    auto* const pWatcher = new QFutureWatcher<QByteArray>(this);
+    auto* const pWatcher = new QFutureWatcher<CheckedFile>(this);
     connect(pWatcher, &QFutureWatcherBase::finished, this, [this, pWatcher, name, id] {
         pWatcher->deleteLater();
+        const CheckedFile checked = pWatcher->result();
         const auto it = m_downloads.find(name);
         if (it == m_downloads.end() || it->second->id != id) {
-            // Cancelled while hashing.
+            // Cancelled while checking.
+            if (checked.path.endsWith(kInflatingSuffix)) {
+                QFile::remove(checked.path);
+            }
             return;
         }
         const Download* const pChecked = it->second.get();
-        const QByteArray hash = pWatcher->result();
-        if (hash.isEmpty()) {
-            finish(name, QString(), QStringLiteral("Cannot read %1").arg(pChecked->partPath));
+        if (!checked.error.isEmpty()) {
+            // An archive member that does not inflate is a wrong download
+            if (pChecked->entry.archiveMember) {
+                QFile::remove(pChecked->partPath);
+            }
+            finish(name, QString(), checked.error);
             return;
         }
-        if (hash != pChecked->entry.sha256.toLower()) {
-            kLogger.warning() << "The model" << name << "has the SHA-256" << hash << "and not"
-                              << pChecked->entry.sha256;
+        if (checked.sha256 != pChecked->entry.sha256.toLower() ||
+                checked.size != pChecked->entry.size) {
+            kLogger.warning() << "The model" << name << "has" << checked.size
+                              << "bytes and the SHA-256" << checked.sha256 << "and not"
+                              << pChecked->entry.size << pChecked->entry.sha256;
             QFile::remove(pChecked->partPath);
+            QFile::remove(checked.path);
             finish(name, QString(), QStringLiteral("The SHA-256 of the file does not match"));
             return;
         }
-        install(pChecked->entry, pChecked->partPath);
+        install(pChecked->entry, checked.path, pChecked->partPath);
     });
-    pWatcher->setFuture(QtConcurrent::run(&sha256OfFile, pDownload->partPath));
+    if (pDownload->entry.archiveMember) {
+        const QString inflating = QDir(modelsDirectory())
+                                          .filePath(fileNameFor(pDownload->entry) +
+                                                  kInflatingSuffix);
+        pWatcher->setFuture(QtConcurrent::run(
+                &inflateDownload, pDownload->partPath, inflating, pDownload->entry.size));
+    } else {
+        pWatcher->setFuture(QtConcurrent::run(&checkDownload, pDownload->partPath));
+    }
 }
 
-void ModelStore::install(const ModelManifestEntry& entry, const QString& partPath) {
+void ModelStore::install(const ModelManifestEntry& entry,
+        const QString& checkedPath,
+        const QString& partPath) {
     const QString fileName = fileNameFor(entry);
     const QString path = QDir(modelsDirectory()).filePath(fileName);
     if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
         QFile::remove(path);
     }
-    if (!QFile::rename(partPath, path)) {
+    if (checkedPath != partPath) {
+        // The compressed download, once inflated
+        QFile::remove(partPath);
+    }
+    if (!QFile::rename(checkedPath, path)) {
         finish(entry.name, QString(), QStringLiteral("Cannot move the model to %1").arg(path));
         return;
     }

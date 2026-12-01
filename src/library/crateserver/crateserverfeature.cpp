@@ -52,6 +52,7 @@
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/sethistory.h"
 #include "crate/smartmix/smartmixassist.h"
+#include "crate/smartmix/stemevidencestore.h"
 #include "crate/stems/stemjobs.h"
 #include "crate/stems/stemreload.h"
 #ifdef __CRATE_INFERENCE__
@@ -900,6 +901,18 @@ void CrateServerFeature::startLoading() {
         };
         m_pSetHistory = std::make_unique<SetHistory>(std::move(history));
     }
+    if (!m_pStemEvidence) {
+        m_pStemEvidence = std::make_unique<StemEvidenceStore>();
+    }
+    // A Smart Mix transition's incoming track tells the server's history how
+    // it was planned (S6, STEM-D10)
+    const auto transitionStarted = [pServers = m_pServers](const TrackPointer& pIncoming,
+                                           const QString& transitionSource) {
+        if (writeback::HistoryReporter* pHistory =
+                        pServers ? pServers->historyReporter() : nullptr) {
+            pHistory->noteTransition(pIncoming, transitionSource);
+        }
+    };
     // Both play the decks: without their tracks there is no Smart Mix
     if (PlayerInfo* const pPlayerInfo = m_dependencies.pPlayerInfo) {
         AutoDJSmartMixAdapter::Options smartMix;
@@ -913,6 +926,8 @@ void CrateServerFeature::startLoading() {
         smartMix.capabilitiesOf = capabilitiesOf;
         smartMix.defaultEqOn = defaultEqOn;
         smartMix.pSetHistory = m_pSetHistory.get();
+        smartMix.pStemEvidence = m_pStemEvidence.get();
+        smartMix.transitionStarted = transitionStarted;
         m_pSmartMix = std::make_unique<AutoDJSmartMixAdapter>(std::move(smartMix));
         SmartMixAssist::Options assist;
         assist.pPlayerInfo = pPlayerInfo;
@@ -922,6 +937,8 @@ void CrateServerFeature::startLoading() {
         assist.capabilitiesOf = capabilitiesOf;
         assist.defaultEqOn = defaultEqOn;
         assist.pSetHistory = m_pSetHistory.get();
+        assist.pStemEvidence = m_pStemEvidence.get();
+        assist.transitionStarted = transitionStarted;
         m_pAssist = std::make_unique<SmartMixAssist>(std::move(assist));
     }
     if (m_pAssistPanel) {
@@ -1021,19 +1038,23 @@ void CrateServerFeature::startLoading() {
 #ifdef __CRATE_INFERENCE__
     // Local separation: the htdemucs model downloads on first use, after a
     // question with its size
-    ModelStore::Dependencies models;
-    models.pDbConnectionPool = m_dependencies.pDbConnectionPool;
+    ModelStore::Dependencies modelStore;
+    modelStore.pDbConnectionPool = m_dependencies.pDbConnectionPool;
     m_pModelNetwork = std::make_unique<QNetworkAccessManager>();
-    models.pNetworkAccessManager = m_pModelNetwork.get();
-    models.dataDirectory = m_pConfig->getSettingsPath();
-    m_pModels = std::make_unique<ModelStore>(ModelStore::builtInManifest(), models);
+    modelStore.pNetworkAccessManager = m_pModelNetwork.get();
+    modelStore.dataDirectory = m_pConfig->getSettingsPath();
+    m_pModels = std::make_unique<ModelStore>(ModelStore::builtInManifest(), modelStore);
     AppStemSeparator::Options local;
     local.pModels = m_pModels.get();
     local.useGpu = [pPreferences] {
         return pPreferences->stemsOnGpu();
     };
-    local.confirmDownload = [this](qint64 bytes, std::function<void(bool)> answer) {
-        confirmModelDownload(bytes, std::move(answer));
+    local.confirmDownload = [this](const AppStemSeparator::DownloadQuestion& question,
+                                    std::function<void(bool)> answer) {
+        confirmModelDownload(question.modelBytes,
+                question.gpuProvider,
+                question.gpuBytes,
+                std::move(answer));
     };
     m_pLocalSeparator = std::make_unique<AppStemSeparator>(std::move(local));
     stems.pSeparator = m_pLocalSeparator.get();
@@ -1984,17 +2005,43 @@ void CrateServerFeature::confirmSmartMixDownload(const QString& serverId,
     openConfirmation(createConfirmation(confirmation), std::move(answer));
 }
 
-void CrateServerFeature::confirmModelDownload(qint64 bytes, std::function<void(bool)> answer) {
+void CrateServerFeature::confirmModelDownload(qint64 modelBytes,
+        const QString& gpuProvider,
+        qint64 gpuBytes,
+        std::function<void(bool)> answer) {
     Confirmation confirmation;
     confirmation.context = tr("Stems");
-    //: Asked the first time Decks separates a track into stems on this computer
-    confirmation.title = tr("Download the separation model?");
-    confirmation.text = tr(
-            "Separating stems on this computer needs the separation model, %1. "
-            "Download it now?")
-                                .arg(QLocale().formattedDataSize(bytes));
+    const QLocale locale;
+    if (modelBytes > 0 && gpuBytes > 0) {
+        //: Asked the first time Decks separates a track into stems on this
+        //: computer, when it can also separate on the GPU. %3 is "DirectML".
+        confirmation.title = tr("Download the separation model?");
+        confirmation.text = tr(
+                "Separating stems on this computer needs the separation model, %1. "
+                "With %3, %2, the GPU separates them faster. Download both now?")
+                                    .arg(locale.formattedDataSize(modelBytes),
+                                            locale.formattedDataSize(gpuBytes),
+                                            gpuProvider);
+        confirmation.cancel = tr("Not now");
+    } else if (gpuBytes > 0) {
+        //: Asked the first time Decks separates stems when the model is there
+        //: and the GPU could separate them. %1 is "DirectML".
+        confirmation.title = tr("Separate stems on the GPU?");
+        confirmation.text = tr(
+                "With %1, %2, the GPU separates stems faster than the CPU. "
+                "Download it now?")
+                                    .arg(gpuProvider, locale.formattedDataSize(gpuBytes));
+        confirmation.cancel = tr("Use the CPU");
+    } else {
+        //: Asked the first time Decks separates a track into stems on this computer
+        confirmation.title = tr("Download the separation model?");
+        confirmation.text = tr(
+                "Separating stems on this computer needs the separation model, %1. "
+                "Download it now?")
+                                    .arg(locale.formattedDataSize(modelBytes));
+        confirmation.cancel = tr("Not now");
+    }
     confirmation.action = tr("Download");
-    confirmation.cancel = tr("Not now");
     openConfirmation(createConfirmation(confirmation), std::move(answer));
 }
 

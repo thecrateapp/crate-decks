@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QStringList>
 #include <optional>
@@ -57,6 +58,10 @@ struct TransitionPlanLimits {
     qint64 outgoingEarliestCueMs = 0;
     qint64 outgoingLatestEndMs = 0;
     qint64 incomingLatestEndMs = 0;
+    /// The lengths, in outgoing bars, the planner mixes phrases over
+    /// (`phraseLengths`), shortest first; empty when the server sends none.
+    /// The local refinement steps a candidate's length along them (SM3-D1).
+    QList<int> phraseLengths;
 };
 
 /// What a plan does with the decks' stems (STEM-D10), on decks that play
@@ -131,6 +136,16 @@ struct TransitionPlan {
     using Limits = TransitionPlanLimits;
     using StemActions = TransitionPlanStemActions;
 
+    /// Who made the plan Decks plays.
+    enum class Source {
+        /// The server, as it served it: its pick or another entry of its
+        /// menu (playable()).
+        Server,
+        /// Decks' local refinement of the server's menu (STEM-D10):
+        /// LocalRefiner.
+        DecksLocal,
+    };
+
     /// Lowercase entity uids of the edge.
     QString outgoingTrackEntityUid;
     QString incomingTrackEntityUid;
@@ -171,6 +186,8 @@ struct TransitionPlan {
     /// Which entry of the server's menu this plan is: 0 for the plan the
     /// server picked, or the candidate playable() chose instead.
     int candidateIndex = 0;
+    /// Who made it: the server, unless LocalRefiner refined it.
+    Source source = Source::Server;
     /// What it does with the stems: only a local refinement sets them.
     StemActions stemActions;
 
@@ -297,5 +314,9 @@ struct TransitionPlanCandidate {
 /// The server's names, for logs and requests.
 QString toString(TransitionPlan::Mode mode);
 QString toString(TransitionPlan::FallbackReason reason);
+/// The `transition_source` of a play event (server S6, STEM-D10):
+/// `deterministic` for the server's plan, `decks_local` for a local
+/// refinement.
+QString transitionSource(TransitionPlan::Source source);
 
 } // namespace crate

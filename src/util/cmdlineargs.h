@@ -62,6 +62,14 @@ class CmdlineArgs final {
     bool getSmokeTest() const {
         return m_smokeTest;
     }
+    /// Crate Decks: --smoke-test-stems and --smoke-test-stems-audio, the
+    /// separation model and the audio file that --smoke-test separates
+    const QString& getSmokeTestStemsModel() const {
+        return m_smokeTestStemsModel;
+    }
+    const QString& getSmokeTestStemsAudio() const {
+        return m_smokeTestStemsAudio;
+    }
     bool useColors() const {
         return m_useColors;
     }
@@ -128,6 +136,8 @@ class CmdlineArgs final {
 #endif
     bool m_safeMode;
     bool m_smokeTest;
+    QString m_smokeTestStemsModel;
+    QString m_smokeTestStemsAudio;
     bool m_useLegacyVuMeter;
     bool m_useLegacySpinny;
     bool m_debugAssertBreak;

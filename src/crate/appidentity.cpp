@@ -126,13 +126,23 @@ QString attributionText(const QString& linkStyle) {
         return QStringLiteral("<a style=\"%1\" href=\"%2\">%3</a>")
                 .arg(linkStyle, QLatin1String(url), QLatin1String(text));
     };
-    return QCoreApplication::translate("crate::About",
+    QString text = QCoreApplication::translate("crate::About",
             "Icons: %1 by 480 Design, under %2, recoloured for Decks. "
             "Fonts: Roboto, Bricolage Grotesque and JetBrains Mono, under the "
             "SIL Open Font License 1.1.")
-            .arg(link("https://www.figma.com/community/file/1166831539721848736",
-                         "Solar Icons Set"),
-                    link("https://creativecommons.org/licenses/by/4.0/", "CC BY 4.0"));
+                           .arg(link("https://www.figma.com/community/file/1166831539721848736",
+                                        "Solar Icons Set"),
+                                   link("https://creativecommons.org/licenses/by/4.0/",
+                                           "CC BY 4.0"));
+#ifdef __CRATE_INFERENCE__
+    // Bundled for local stem separation
+    text += QLatin1Char(' ') +
+            QCoreApplication::translate("crate::About",
+                    "Stem separation: %1 by Microsoft, under the %2.")
+                    .arg(link("https://onnxruntime.ai", "ONNX Runtime"),
+                            link("https://opensource.org/license/mit", "MIT License"));
+#endif
+    return text;
 }
 
 } // namespace crate

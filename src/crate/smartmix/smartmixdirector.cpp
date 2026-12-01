@@ -9,6 +9,7 @@
 #include "crate/smartmix/controlautomation.h"
 #include "crate/smartmix/curves.h"
 #include "crate/smartmix/eqmap.h"
+#include "crate/smartmix/planvalidator.h"
 #include "engine/enginexfader.h"
 #include "mixer/playerinfo.h"
 #include "moc_smartmixdirector.cpp"
@@ -399,6 +400,21 @@ bool SmartMixDirector::setPlan(const TransitionPlan& plan) {
             plan.playable(static_cast<qint64>(durationMs(*m_pOutgoing)),
                     static_cast<qint64>(durationMs(*m_pIncoming)),
                     &problem);
+    if (playable && playable->source == TransitionPlan::Source::DecksLocal) {
+        // A local refinement keeps the server's limits (STEM-D10)
+        const QStringList codes = PlanValidator::violations(*playable,
+                static_cast<qint64>(durationMs(*m_pOutgoing)),
+                static_cast<qint64>(durationMs(*m_pIncoming)),
+                &problem);
+        if (!codes.isEmpty()) {
+            problem = codes.join(QStringLiteral(", ")) +
+                    (problem.isEmpty() ? QString() : QStringLiteral(": ") + problem);
+            kLogger.warning() << "Local plan rejected:" << problem;
+            m_report.detail = problem;
+            finish(State::FellBack, QStringLiteral("invalid_plan"));
+            return false;
+        }
+    }
     if (!playable) {
         kLogger.warning() << "Plan rejected:" << problem;
         m_report.detail = problem;
@@ -412,6 +428,41 @@ bool SmartMixDirector::setPlan(const TransitionPlan& plan) {
     }
     m_report.candidateIndex = playable->candidateIndex;
     m_plan = playable;
+    schedule();
+    tick();
+    return true;
+}
+
+bool SmartMixDirector::refine(const TransitionPlan& plan) {
+    // The D15 timing rule (STEM-D10): only before the incoming deck is
+    // prepared, never in Preparing or Running
+    if (m_state != State::Armed || !m_plan || m_prepared) {
+        kLogger.info() << "Local refinement not taken:"
+                       << (m_plan ? "the plan is final" : "no plan to refine");
+        return false;
+    }
+    if (plan.outgoingTrackEntityUid != m_plan->outgoingTrackEntityUid ||
+            plan.incomingTrackEntityUid != m_plan->incomingTrackEntityUid) {
+        kLogger.warning() << "Local refinement of another edge not taken";
+        return false;
+    }
+    QString detail;
+    const QStringList codes = PlanValidator::violations(plan,
+            static_cast<qint64>(durationMs(*m_pOutgoing)),
+            static_cast<qint64>(durationMs(*m_pIncoming)),
+            &detail);
+    if (!codes.isEmpty()) {
+        kLogger.warning() << "Local refinement rejected:" << codes << detail;
+        return false;
+    }
+    m_plan = plan;
+    m_report.candidateIndex = plan.candidateIndex;
+    schedule();
+    tick();
+    return true;
+}
+
+void SmartMixDirector::schedule() {
     m_startAtMs = startAtMs(*m_plan, durationMs(*m_pOutgoing));
     m_report.plannedStartOutgoingMs = m_startAtMs;
     const double waitMs = (m_startAtMs - positionMs(*m_pOutgoing)) / outgoingRate();
@@ -420,9 +471,7 @@ bool SmartMixDirector::setPlan(const TransitionPlan& plan) {
                    << m_startAtMs << "ms of the outgoing track"
                    << (m_plan->fallbackReason ? toString(*m_plan->fallbackReason) : QString())
                    << "- bass handoff" << (m_plan->hasBassHandoff() ? "balanced" : "none") << "at"
-                   << m_plan->handoffProgress;
-    tick();
-    return true;
+                   << m_plan->handoffProgress << "-" << transitionSource(m_plan->source);
 }
 
 double SmartMixDirector::startAtMs(const TransitionPlan& plan, double outgoingDurationMs) {

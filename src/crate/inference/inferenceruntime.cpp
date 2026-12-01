@@ -1,26 +1,31 @@
 #include "crate/inference/inferenceruntime.h"
 
+// Decks loads ONNX Runtime at run time (OnnxRuntimeLibrary) instead of
+// linking it: the C++ API gets its function table from Ort::InitApi().
+#define ORT_API_MANUAL_INIT
 #include <onnxruntime_cxx_api.h>
 #include <onnxruntime_session_options_config_keys.h>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <clocale>
+#include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
 
+#include "crate/inference/modelstore.h"
 #include "util/logger.h"
 
+// CRATE_INFERENCE_DIRECTML: set by CMakeLists.txt for ONNX Runtime's
+// DirectML build, whose DirectML entry point is resolved at run time.
 #ifdef Q_OS_WIN
 #include <windows.h>
-#if __has_include(<dml_provider_factory.h>)
-#include <dml_provider_factory.h>
-#define CRATE_INFERENCE_DIRECTML
-#endif
 #else
 #include <dlfcn.h>
 #include <locale.h>
@@ -50,8 +55,11 @@ const QString kCudaProviderName = QStringLiteral("CUDAExecutionProvider");
 const QString kDirectMlProviderName = QStringLiteral("DmlExecutionProvider");
 const QString kCoreMlProviderName = QStringLiteral("CoreMLExecutionProvider");
 const std::string kWebGpuProviderName = "WebGpuExecutionProvider";
-// The name the WebGPU plugin library is registered with.
+// The names the plugin libraries are registered with.
 const char* const kWebGpuPluginRegistration = "crate_webgpu";
+const char* const kCudaPluginRegistration = "crate_cuda";
+const std::string kCudaProviderNameStd = "CUDAExecutionProvider";
+const QString kDirectMlLibrary = QStringLiteral("DirectML.dll");
 // The metadata key ONNX Runtime sets to "1" on a discrete GPU.
 const char* const kDiscreteGpuKey = "Discrete";
 
@@ -73,6 +81,11 @@ const QStringList kCudaSystemLibraries = {
 const QString kNvmlLibrary = QStringLiteral("nvml.dll");
 #else
 const QString kCudaProviderLibrary = QStringLiteral("libonnxruntime_providers_cuda.so");
+#ifdef Q_OS_LINUX
+// The packages carry the CPU build: the CUDA provider library is a
+// download, registered as a plugin (ST4.PR4)
+#define CRATE_INFERENCE_CUDA_DOWNLOAD
+#endif
 const QString kWebGpuPluginLibrary = QStringLiteral("libonnxruntime_providers_webgpu.so");
 const QStringList kCudaSystemLibraries = {
         QStringLiteral("libcuda.so.1"),
@@ -86,12 +99,20 @@ const QStringList kCudaSystemLibraries = {
 const QString kNvmlLibrary = QStringLiteral("libnvidia-ml.so.1");
 #endif
 
+#ifdef Q_OS_WIN
+using NativeLibraryHandle = HMODULE;
+#else
+using NativeLibraryHandle = void*;
+#endif
+
 /// A dynamic library, unloaded when this goes out of scope.
 class DynamicLibrary {
   public:
     explicit DynamicLibrary(const QString& fileName) {
 #ifdef Q_OS_WIN
-        m_handle = LoadLibraryW(reinterpret_cast<const wchar_t*>(fileName.utf16()));
+        // LoadLibrary needs backslashes in a path
+        const QString nativeName = QDir::toNativeSeparators(fileName);
+        m_handle = LoadLibraryW(reinterpret_cast<const wchar_t*>(nativeName.utf16()));
         if (!m_handle) {
             m_error = QStringLiteral("%1: error %2").arg(fileName).arg(GetLastError());
         }
@@ -122,6 +143,12 @@ class DynamicLibrary {
         return m_handle != nullptr;
     }
 
+    /// The handle of the library, which then stays loaded for the rest of
+    /// the process.
+    NativeLibraryHandle release() {
+        return std::exchange(m_handle, nullptr);
+    }
+
     const QString& error() const {
         return m_error;
     }
@@ -139,38 +166,61 @@ class DynamicLibrary {
     }
 
   private:
-#ifdef Q_OS_WIN
-    HMODULE m_handle = nullptr;
-#else
-    void* m_handle = nullptr;
-#endif
+    NativeLibraryHandle m_handle = nullptr;
     QString m_error;
 };
+
+/// ONNX Runtime once loaded, for the rest of the process.
+struct LoadedOnnxRuntime {
+    std::once_flag once;
+    bool loaded = false;
+    QString path;
+    /// Of the library (Ort::GetVersionString() needs it linked)
+    QString version;
+    QString error;
+    NativeLibraryHandle handle = nullptr;
+};
+
+LoadedOnnxRuntime& loadedOnnxRuntime() {
+    static LoadedOnnxRuntime library;
+    return library;
+}
+
+/// The API of ONNX Runtime in `library` (from `fileName`) with the version
+/// of the headers, or nullptr with the reason in `pError`. `pVersion`
+/// (optional) gets the library's version.
+const OrtApi* onnxRuntimeApi(const DynamicLibrary& library,
+        const QString& fileName,
+        QString* pError,
+        QString* pVersion = nullptr) {
+    if (!library.isLoaded()) {
+        *pError = library.error().isEmpty() ? fileName : library.error();
+        return nullptr;
+    }
+    using GetApiBase = const OrtApiBase*(ORT_API_CALL*)();
+    const auto getApiBase = library.resolve<GetApiBase>("OrtGetApiBase");
+    const OrtApiBase* const pBase = getApiBase ? getApiBase() : nullptr;
+    if (!pBase) {
+        *pError = QStringLiteral("%1 is not ONNX Runtime").arg(fileName);
+        return nullptr;
+    }
+    if (pVersion) {
+        *pVersion = QString::fromUtf8(pBase->GetVersionString());
+    }
+    const OrtApi* const pApi = pBase->GetApi(ORT_API_VERSION);
+    if (!pApi) {
+        *pError = QStringLiteral("%1 is ONNX Runtime %2, without the API version %3 of Decks")
+                          .arg(fileName, QString::fromUtf8(pBase->GetVersionString()))
+                          .arg(ORT_API_VERSION);
+    }
+    return pApi;
+}
 
 /// The directory of the loaded ONNX Runtime library, where it looks for its
 /// provider libraries.
 QString onnxRuntimeDirectory() {
-#ifdef Q_OS_WIN
-    HMODULE module = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                reinterpret_cast<LPCWSTR>(&OrtGetApiBase),
-                &module)) {
-        return QString();
-    }
-    wchar_t path[MAX_PATH];
-    const DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
-    if (length == 0 || length == MAX_PATH) {
-        return QString();
-    }
-    return QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).absolutePath();
-#else
-    Dl_info info;
-    if (dladdr(reinterpret_cast<void*>(&OrtGetApiBase), &info) == 0 || !info.dli_fname) {
-        return QString();
-    }
-    return QFileInfo(QFile::decodeName(info.dli_fname)).absolutePath();
-#endif
+    const QString path = OnnxRuntimeLibrary::path();
+    return path.isEmpty() ? QString() : QFileInfo(path).absolutePath();
 }
 
 /// Free memory of an NVIDIA GPU, from NVML. NVML comes with the driver and,
@@ -234,7 +284,7 @@ class ScopedCLocale {
         }
         std::setlocale(LC_ALL, "C");
 #else
-        static const locale_t cLocale = newlocale(LC_ALL_MASK, "C", static_cast<locale_t>(0));
+        static const locale_t cLocale = newlocale(LC_ALL_MASK, "C", nullptr);
         if (cLocale) {
             m_previous = uselocale(cLocale);
         }
@@ -262,7 +312,7 @@ class ScopedCLocale {
     int m_previousMode = 0;
     std::string m_previous;
 #else
-    locale_t m_previous = static_cast<locale_t>(0);
+    locale_t m_previous = nullptr;
 #endif
 };
 
@@ -322,8 +372,83 @@ QString inferenceProviderName(InferenceProvider provider) {
     return QString();
 }
 
+QStringList OnnxRuntimeLibrary::candidates(const QString& applicationDirectory) {
+    QStringList candidates;
+    // Set by CMakeLists.txt: where the packages install the library,
+    // relative to the executable, and the library the build found.
+#ifdef CRATE_ONNXRUNTIME_INSTALLED_LIBRARY
+    candidates.append(QDir::cleanPath(QDir(applicationDirectory)
+                    .filePath(QString::fromUtf8(CRATE_ONNXRUNTIME_INSTALLED_LIBRARY))));
+#else
+    Q_UNUSED(applicationDirectory);
+#endif
+#ifdef CRATE_ONNXRUNTIME_BUILD_LIBRARY
+    const QString buildLibrary =
+            QDir::cleanPath(QString::fromUtf8(CRATE_ONNXRUNTIME_BUILD_LIBRARY));
+    if (!candidates.contains(buildLibrary)) {
+        candidates.append(buildLibrary);
+    }
+#endif
+    return candidates;
+}
+
+bool OnnxRuntimeLibrary::load(QString* pError) {
+    LoadedOnnxRuntime& library = loadedOnnxRuntime();
+    std::call_once(library.once, [&library] {
+        QStringList errors;
+        const QStringList files = candidates(QCoreApplication::applicationDirPath());
+        for (const QString& file : files) {
+            if (!QFileInfo(file).isFile()) {
+                errors.append(QStringLiteral("%1 does not exist").arg(file));
+                continue;
+            }
+            DynamicLibrary dynamicLibrary(file);
+            QString error;
+            QString version;
+            const OrtApi* const pApi = onnxRuntimeApi(dynamicLibrary, file, &error, &version);
+            if (!pApi) {
+                errors.append(error);
+                continue;
+            }
+            Ort::InitApi(pApi);
+            library.handle = dynamicLibrary.release();
+            library.path = file;
+            library.version = version;
+            library.loaded = true;
+            kLogger.info() << "ONNX Runtime" << version << "from" << file;
+            return;
+        }
+        library.error = errors.isEmpty() ? QStringLiteral("this build has no ONNX Runtime")
+                                         : errors.join(QStringLiteral("; "));
+        kLogger.warning() << "ONNX Runtime does not load:" << library.error;
+    });
+    if (!library.loaded && pError) {
+        *pError = library.error;
+    }
+    return library.loaded;
+}
+
+QString OnnxRuntimeLibrary::path() {
+    LoadedOnnxRuntime& library = loadedOnnxRuntime();
+    // After load(): call_once makes its writes visible to every thread
+    return load() ? library.path : QString();
+}
+
+bool OnnxRuntimeLibrary::probe(const QString& fileName, QString* pError) {
+    const DynamicLibrary library(fileName);
+    QString error;
+    const bool ok = onnxRuntimeApi(library, fileName, &error) != nullptr;
+    if (!ok && pError) {
+        *pError = error;
+    }
+    return ok;
+}
+
 QStringList InferenceSystem::builtProviders() const {
     QStringList providers;
+    if (!OnnxRuntimeLibrary::load()) {
+        return providers;
+    }
     try {
         for (const std::string& provider : Ort::GetAvailableProviders()) {
             providers.append(QString::fromStdString(provider));
@@ -347,6 +472,24 @@ bool InferenceSystem::hasProviderLibrary(const QString& fileName) const {
     return !directory.isEmpty() && QFileInfo(QDir(directory).filePath(fileName)).isFile();
 }
 
+bool InferenceSystem::hasFile(const QString& path) const {
+    const QFileInfo info(path);
+    return info.isFile() && !info.isSymLink();
+}
+
+bool InferenceSystem::loadLibrary(const QString& path, QString* pError) const {
+    DynamicLibrary library(path);
+    if (!library.isLoaded()) {
+        if (pError) {
+            *pError = library.error();
+        }
+        return false;
+    }
+    // Stays loaded for the rest of the process
+    library.release();
+    return true;
+}
+
 std::optional<qint64> InferenceSystem::freeVideoMemory(
         InferenceProvider provider, int deviceId) const {
     if (provider == InferenceProvider::Cuda) {
@@ -363,6 +506,8 @@ struct InferenceRuntime::Impl {
     std::shared_ptr<Ort::Env> pEnv;
     /// The WebGPU device of the plugin library, once registered.
     std::optional<Ort::ConstEpDevice> webGpuPluginDevice;
+    /// The CUDA device of the downloaded provider library, once registered.
+    std::optional<Ort::ConstEpDevice> cudaPluginDevice;
 };
 
 struct InferenceSession::Impl {
@@ -379,6 +524,9 @@ InferenceRuntime::InferenceRuntime(const Options& options, std::shared_ptr<Infer
         : m_options(options),
           m_pSystem(pSystem ? std::move(pSystem) : std::make_shared<InferenceSystem>()),
           m_pImpl(std::make_unique<Impl>()) {
+    if (!OnnxRuntimeLibrary::load(&m_loadError)) {
+        return;
+    }
     m_pImpl->pEnv = std::make_shared<Ort::Env>(
             ORT_LOGGING_LEVEL_WARNING, "crate", &logOrtMessage, nullptr);
 }
@@ -386,7 +534,10 @@ InferenceRuntime::InferenceRuntime(const Options& options, std::shared_ptr<Infer
 InferenceRuntime::~InferenceRuntime() = default;
 
 QString InferenceRuntime::onnxRuntimeVersion() {
-    return QString::fromStdString(Ort::GetVersionString());
+    if (!OnnxRuntimeLibrary::load()) {
+        return QString();
+    }
+    return loadedOnnxRuntime().version;
 }
 
 QList<InferenceProvider> InferenceRuntime::availableProviders() const {
@@ -414,6 +565,11 @@ InferenceProviderStatus InferenceRuntime::providerStatus(Provider provider) cons
     return status;
 }
 
+void InferenceRuntime::forgetProviders() {
+    const QMutexLocker locker(&m_mutex);
+    m_statuses.clear();
+}
+
 InferenceSessionConfig InferenceRuntime::sessionConfig(Provider provider) const {
     InferenceSessionConfig config;
     config.intraOpThreads = m_options.intraOpThreads;
@@ -436,24 +592,57 @@ InferenceSessionConfig InferenceRuntime::sessionConfig(Provider provider) const 
     return config;
 }
 
+namespace {
+
+/// Registers the plugin library at `path` in `env`, unless `findDevice`
+/// finds its device already, and sets `pDevice` to it. Returns why it does
+/// not load, or an empty string.
+QString registerPlugin(Ort::Env& env,
+        const char* registrationName,
+        const QString& path,
+        const std::function<std::optional<Ort::ConstEpDevice>()>& findDevice,
+        std::optional<Ort::ConstEpDevice>* pDevice) {
+    try {
+        const ScopedCLocale cLocale;
+        // Another runtime of this process may have registered it in the
+        // shared environment already.
+        *pDevice = findDevice();
+        if (!*pDevice) {
+            env.RegisterExecutionProviderLibrary(registrationName, toOrtPath(path));
+            *pDevice = findDevice();
+        }
+    } catch (const Ort::Exception& exception) {
+        return QStringLiteral("%1 does not load: %2").arg(path, errorText(exception));
+    }
+    return QString();
+}
+
+} // namespace
+
 InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const {
     InferenceProviderStatus status;
     status.provider = provider;
+    if (!m_pImpl->pEnv) {
+        status.reason = QStringLiteral("ONNX Runtime does not load: %1").arg(m_loadError);
+        return status;
+    }
     const QStringList built = m_pSystem->builtProviders();
     switch (provider) {
     case Provider::Cpu:
         status.available = true;
         return status;
     case Provider::Cuda: {
-        if (!built.contains(kCudaProviderName)) {
+        const bool builtIn = built.contains(kCudaProviderName);
+#ifdef CRATE_INFERENCE_CUDA_DOWNLOAD
+        const bool downloadable = !m_options.providerLibraryDirectory.isEmpty();
+#else
+        const bool downloadable = false;
+#endif
+        if (!builtIn && !downloadable) {
             status.reason = QStringLiteral("this ONNX Runtime build has no CUDA provider");
             return status;
         }
-        if (!m_pSystem->hasProviderLibrary(kCudaProviderLibrary)) {
-            status.reason = QStringLiteral("%1 is not installed next to ONNX Runtime")
-                                    .arg(kCudaProviderLibrary);
-            return status;
-        }
+        // Decks never installs CUDA: without the system's, nothing helps
         for (const QString& library : kCudaSystemLibraries) {
             QString error;
             if (!m_pSystem->canLoadLibrary(library, &error)) {
@@ -463,19 +652,83 @@ InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const 
                 return status;
             }
         }
+        if (builtIn) {
+            if (!m_pSystem->hasProviderLibrary(kCudaProviderLibrary)) {
+                status.reason = QStringLiteral("%1 is not installed next to ONNX Runtime")
+                                        .arg(kCudaProviderLibrary);
+                return status;
+            }
+            status.available = true;
+            return status;
+        }
+        // The CPU build of the packages: the provider library downloaded to
+        // Decks' data folder, registered as a plugin
+        const QString pluginPath =
+                QDir(m_options.providerLibraryDirectory).filePath(kCudaProviderLibrary);
+        if (!m_pSystem->hasFile(pluginPath)) {
+            status.reason = QStringLiteral("the CUDA provider library is not downloaded");
+            status.download = kCudaProviderModel;
+            return status;
+        }
+        // CUDA counts its GPUs fastest first; the device of `deviceId`
+        const auto findDevice = [this]() -> std::optional<Ort::ConstEpDevice> {
+            int index = 0;
+            std::optional<Ort::ConstEpDevice> first;
+            for (const Ort::ConstEpDevice& device : m_pImpl->pEnv->GetEpDevices()) {
+                if (device.EpName() != kCudaProviderNameStd ||
+                        device.Device().Type() != OrtHardwareDeviceType_GPU) {
+                    continue;
+                }
+                if (index++ == m_options.deviceId) {
+                    return device;
+                }
+                if (!first) {
+                    first = device;
+                }
+            }
+            return first;
+        };
+        status.reason = registerPlugin(*m_pImpl->pEnv,
+                kCudaPluginRegistration,
+                pluginPath,
+                findDevice,
+                &m_pImpl->cudaPluginDevice);
+        if (!status.reason.isEmpty()) {
+            return status;
+        }
+        status.available = m_pImpl->cudaPluginDevice.has_value();
+        if (!status.available) {
+            status.reason = QStringLiteral("the CUDA provider finds no GPU");
+        }
+        return status;
+    }
+    case Provider::DirectMl: {
+        if (!built.contains(kDirectMlProviderName)) {
+            status.reason = QStringLiteral("this ONNX Runtime build has no DirectML provider");
+            return status;
+        }
+        if (m_options.providerLibraryDirectory.isEmpty()) {
+            status.reason = QStringLiteral("DirectML.dll is not downloaded");
+            return status;
+        }
+        // ONNX Runtime loads DirectML.dll when a session needs it, by name;
+        // loaded first from Decks' data folder, that one is used, and never
+        // the older one in System32
+        const QString libraryPath =
+                QDir(m_options.providerLibraryDirectory).filePath(kDirectMlLibrary);
+        if (!m_pSystem->hasFile(libraryPath)) {
+            status.reason = QStringLiteral("DirectML.dll is not downloaded");
+            status.download = kDirectMlModel;
+            return status;
+        }
+        QString error;
+        if (!m_pSystem->loadLibrary(libraryPath, &error)) {
+            status.reason = QStringLiteral("%1 does not load: %2").arg(libraryPath, error);
+            return status;
+        }
         status.available = true;
         return status;
     }
-    case Provider::DirectMl:
-#ifdef CRATE_INFERENCE_DIRECTML
-        status.available = built.contains(kDirectMlProviderName);
-        if (!status.available) {
-            status.reason = QStringLiteral("this ONNX Runtime build has no DirectML provider");
-        }
-#else
-        status.reason = QStringLiteral("DirectML needs Windows and the DirectML build");
-#endif
-        return status;
     case Provider::CoreMl:
         status.available = built.contains(kCoreMlProviderName);
         if (!status.available) {
@@ -497,8 +750,7 @@ InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const 
             status.reason = QStringLiteral("the WebGPU plugin %1 is not installed").arg(pluginPath);
             return status;
         }
-        try {
-            const ScopedCLocale cLocale;
+        {
             // The plugin takes one device. It runs on its default adapter,
             // which on a laptop with an integrated and an NVIDIA GPU is the
             // NVIDIA one whatever device it gets (measured in ST4.PR1), so it
@@ -521,18 +773,14 @@ InferenceProviderStatus InferenceRuntime::detectStatus(Provider provider) const 
                 }
                 return found;
             };
-            // Another runtime of this process may have registered it in the
-            // shared environment already.
-            m_pImpl->webGpuPluginDevice = findDevice();
-            if (!m_pImpl->webGpuPluginDevice) {
-                m_pImpl->pEnv->RegisterExecutionProviderLibrary(
-                        kWebGpuPluginRegistration, toOrtPath(pluginPath));
-                m_pImpl->webGpuPluginDevice = findDevice();
+            status.reason = registerPlugin(*m_pImpl->pEnv,
+                    kWebGpuPluginRegistration,
+                    pluginPath,
+                    findDevice,
+                    &m_pImpl->webGpuPluginDevice);
+            if (!status.reason.isEmpty()) {
+                return status;
             }
-        } catch (const Ort::Exception& exception) {
-            status.reason = QStringLiteral("the WebGPU plugin does not load: %1")
-                                    .arg(errorText(exception));
-            return status;
         }
         status.available = m_pImpl->webGpuPluginDevice.has_value();
         if (!status.available) {
@@ -549,6 +797,12 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
         Provider preferred,
         qint64 requiredVramBytes,
         QString* pError) const {
+    if (!m_pImpl->pEnv) {
+        if (pError) {
+            *pError = QStringLiteral("ONNX Runtime does not load: %1").arg(m_loadError);
+        }
+        return nullptr;
+    }
     Provider provider = preferred;
     QString fallbackReason;
     if (preferred != Provider::Cpu) {
@@ -572,9 +826,11 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
     }
 
     std::optional<Ort::ConstEpDevice> webGpuPluginDevice;
+    std::optional<Ort::ConstEpDevice> cudaPluginDevice;
     {
         const QMutexLocker locker(&m_mutex);
         webGpuPluginDevice = m_pImpl->webGpuPluginDevice;
+        cudaPluginDevice = m_pImpl->cudaPluginDevice;
     }
     const auto create = [&](Provider sessionProvider, QString* pCreateError)
             -> std::unique_ptr<InferenceSession> {
@@ -596,6 +852,14 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
             case Provider::Cpu:
                 break;
             case Provider::Cuda: {
+                if (cudaPluginDevice) {
+                    // The downloaded provider library (ST4.PR4)
+                    options.AppendExecutionProvider_V2(*m_pImpl->pEnv,
+                            {*cudaPluginDevice},
+                            std::unordered_map<std::string, std::string>{
+                                    {"arena_extend_strategy", "kSameAsRequested"}});
+                    break;
+                }
                 Ort::CUDAProviderOptions cudaOptions;
                 cudaOptions.Update({
                         {"device_id", std::to_string(m_options.deviceId)},
@@ -604,12 +868,23 @@ std::unique_ptr<InferenceSession> InferenceRuntime::createSession(const QString&
                 options.AppendExecutionProvider_CUDA_V2(*cudaOptions);
                 break;
             }
-            case Provider::DirectMl:
+            case Provider::DirectMl: {
 #ifdef CRATE_INFERENCE_DIRECTML
-                Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(
-                        options, m_options.deviceId));
-#endif
+                // Exported by the DirectML build of ONNX Runtime, which is
+                // loaded at run time
+                using AppendDml = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
+                const auto appendDml = reinterpret_cast<AppendDml>(
+                        GetProcAddress(loadedOnnxRuntime().handle,
+                                "OrtSessionOptionsAppendExecutionProvider_DML"));
+                if (!appendDml) {
+                    throw Ort::Exception("this ONNX Runtime has no DirectML provider", ORT_FAIL);
+                }
+                Ort::ThrowOnError(appendDml(options, m_options.deviceId));
                 break;
+#else
+                throw Ort::Exception("DirectML needs ONNX Runtime's DirectML build", ORT_FAIL);
+#endif
+            }
             case Provider::CoreMl:
                 options.AppendExecutionProvider("CoreML", {});
                 break;

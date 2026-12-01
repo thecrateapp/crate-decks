@@ -113,7 +113,8 @@ TEST_F(CrateBrandingTest, ApplyApplicationIdentitySetsCrateIdentity) {
 TEST_F(CrateBrandingTest, ProductVersionDoesNotReplaceTheConfigVersion) {
     // Upgrade::versionUpgrade() stores VersionStore::version() in mixxx.cfg
     // and compares it with Mixxx versions, so it must stay Mixxx's.
-    EXPECT_QSTRING_EQ(QStringLiteral("0.1.0"), QString::fromUtf8(crate::kApplicationVersion));
+    // The first release is decks-v1.0.0-beta (Diego, 2026-11-30)
+    EXPECT_QSTRING_EQ(QStringLiteral("1.0.0-beta"), QString::fromUtf8(crate::kApplicationVersion));
     EXPECT_NE(QString::fromUtf8(crate::kApplicationVersion), VersionStore::version());
 }
 
@@ -131,6 +132,8 @@ TEST_F(CrateBrandingTest, BuildVersionComesFromDecksTags) {
                     QStringLiteral("0.1.0-5-ge9ea8313bd")},
             {QStringLiteral("decks-v0.1.0-5-ge9ea8313bd-modified"),
                     QStringLiteral("0.1.0-5-ge9ea8313bd-modified")},
+            {QStringLiteral("decks-v1.0.0-beta-5-ge9ea8313bd"),
+                    QStringLiteral("1.0.0-beta-5-ge9ea8313bd")},
             // No decks-v tag yet: the product version and the commit.
             {QStringLiteral("e9ea8313bd"), product + QStringLiteral("-dev+ge9ea8313bd")},
             {QStringLiteral("e9ea8313bd-modified"),
@@ -169,7 +172,9 @@ TEST_F(CrateBrandingTest, BuildIsVersionedOnlyByDecksTags) {
         // Without a decks-v tag, `git describe --always` gives the commit.
         static const QRegularExpression kCommitOnly(QStringLiteral("^[0-9a-f]+(-modified)?$"));
         EXPECT_TRUE(kCommitOnly.match(gitDescribe).hasMatch()) << qPrintable(gitDescribe);
-        EXPECT_QSTRING_EQ(QStringLiteral("0.1.0-dev+g") + gitDescribe, version);
+        EXPECT_QSTRING_EQ(QString::fromUtf8(crate::kApplicationVersion) + QStringLiteral("-dev+g") +
+                        gitDescribe,
+                version);
     }
 }
 
@@ -550,6 +555,20 @@ TEST_F(CrateBrandingTest, AboutCreditsTheSolarIcons) {
     EXPECT_TRUE(text.contains(QStringLiteral("SIL Open Font License"))) << qPrintable(text);
     EXPECT_TRUE(pAttribution->openExternalLinks());
 }
+
+#ifdef __CRATE_INFERENCE__
+TEST_F(CrateBrandingTest, AboutCreditsOnnxRuntimeWhenItShips) {
+    const DlgAbout about;
+
+    // The packages bundle ONNX Runtime (MIT) for local stem separation
+    const auto* pAttribution = about.findChild<QLabel*>(QStringLiteral("crate_attribution"));
+    ASSERT_NE(nullptr, pAttribution);
+    const QString text = pAttribution->text();
+    EXPECT_TRUE(text.contains(QStringLiteral("ONNX Runtime"))) << qPrintable(text);
+    EXPECT_TRUE(text.contains(QStringLiteral("Microsoft"))) << qPrintable(text);
+    EXPECT_TRUE(text.contains(QStringLiteral("MIT License"))) << qPrintable(text);
+}
+#endif
 
 #ifdef __CRATE__
 TEST_F(CrateBrandingTest, AboutHasTheFirstStartLook) {
