@@ -100,6 +100,7 @@ QtObject {
     readonly property color vuClip: "#ef4444"
     readonly property color vuTrack: "#0ff1f5f9"
     readonly property color vuClipTrack: "#2eef4444"
+    readonly property color stemChipLevelTrack: "#14f1f5f9"
     readonly property real vuWarningDb: -6
     readonly property real vuBarWidth: 4
     readonly property real vuClipHeight: 4
@@ -248,6 +249,7 @@ QtObject {
     readonly property real stemHandleHeight: 9
     readonly property real stemLevelHeight: 2
     readonly property real stemLevelOpacity: 0.85
+    readonly property real stemLevelOffset: 5
     readonly property real stemTickShort: 2
     readonly property real stemTickLong: 3
     readonly property real stemTickOffset: 4
