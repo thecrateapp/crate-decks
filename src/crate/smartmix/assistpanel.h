@@ -71,6 +71,9 @@ class AssistPanel : public QWidget, public LibraryView {
     bool hasHeightForWidth() const override;
 
     // What it shows, for tests
+    /// The head's origin: "Smart Mix", or "Smart Mix · Local" for Decks'
+    /// local refinement of the server's plan (plan ST7).
+    QString eyebrowText() const;
     QString statusText() const;
     QString titleText() const;
     QString modeText() const;
@@ -137,6 +140,7 @@ class AssistPanel : public QWidget, public LibraryView {
     QTimer m_clock;
     QTimer m_playhead;
 
+    QLabel* m_pEyebrow = nullptr;
     QLabel* m_pDecks = nullptr;
     QPushButton* m_pAssistChip = nullptr;
     QPushButton* m_pAutoDjChip = nullptr;

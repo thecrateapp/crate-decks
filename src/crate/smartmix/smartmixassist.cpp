@@ -6,6 +6,7 @@
 
 #include "control/controlobject.h"
 #include "crate/cratepreferences.h"
+#include "crate/smartmix/stemevidencestore.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "moc_smartmixassist.cpp"
@@ -70,6 +71,17 @@ SmartMixAssist::SmartMixAssist(Options options, QObject* pParent)
     m_settleTimer.setInterval(m_options.settleTime);
     connect(&m_settleTimer, &QTimer::timeout, this, &SmartMixAssist::refresh);
     connect(m_pDirector.get(), &SmartMixDirector::stateChanged, this, &SmartMixAssist::changed);
+    connect(m_pDirector.get(),
+            &SmartMixDirector::stateChanged,
+            this,
+            &SmartMixAssist::onDirectorStateChanged);
+    if (m_options.pStemEvidence) {
+        // The evidence of a deck's track came: the plan may be refined
+        connect(m_options.pStemEvidence,
+                &StemEvidenceStore::ready,
+                this,
+                &SmartMixAssist::refineLocally);
+    }
     // Queued: the director emits it from inside its own tick or cancel()
     connect(m_pDirector.get(),
             &SmartMixDirector::finished,
@@ -237,6 +249,8 @@ void SmartMixAssist::trackPlansChanged(const QString& serverId, const QString& e
     // Without a plan the same edge is asked for again, and the answer of a
     // request on its way is not taken
     m_plan.reset();
+    m_serverPlan.reset();
+    m_localChanges.clear();
     refresh();
 }
 
@@ -250,6 +264,8 @@ void SmartMixAssist::refresh() {
     const auto keep = [this](Status status) {
         m_base = status;
         m_plan.reset();
+        m_serverPlan.reset();
+        m_localChanges.clear();
         m_problem.clear();
         m_edge = PlanEdge();
         m_serverId.clear();
@@ -333,6 +349,8 @@ void SmartMixAssist::refresh() {
 }
 
 void SmartMixAssist::setPlan(const TransitionPlan& plan) {
+    m_serverPlan.reset();
+    m_localChanges.clear();
     // The server's pick, or the next entry of its menu that fits
     QString problem;
     std::optional<TransitionPlan> playable =
@@ -356,8 +374,57 @@ void SmartMixAssist::setPlan(const TransitionPlan& plan) {
             m_options.pSetHistory->prepare(
                     m_serverId, m_edge.outgoingTrackEntityUid, m_edge.incomingTrackEntityUid);
         }
+        m_serverPlan = plan;
+        refineLocally();
     }
     emit changed();
+}
+
+void SmartMixAssist::refineLocally() {
+    if (!m_options.pStemEvidence || !m_serverPlan || !m_plan ||
+            m_plan->source != TransitionPlan::Source::Server) {
+        return;
+    }
+    // D15: a transition under way keeps its plan, unless the director is
+    // still Armed and takes the refinement itself
+    const bool armed = m_pDirector->state() == SmartMixDirector::State::Armed;
+    if (m_pDirector->isActive() && !armed) {
+        return;
+    }
+    const TrackPointer pOutgoing = outgoingTrack();
+    const TrackPointer pIncoming = incomingTrack();
+    if (!pOutgoing || !pIncoming) {
+        return;
+    }
+    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(m_outgoing) &&
+            m_options.deckPlaysStems(m_incoming);
+    const auto result = m_options.pStemEvidence->refine(*m_serverPlan,
+            pOutgoing,
+            static_cast<qint64>(durationMs(m_outgoing)),
+            pIncoming,
+            static_cast<qint64>(durationMs(m_incoming)),
+            stems);
+    if (!result || !result->refined) {
+        return;
+    }
+    if (armed && !m_pDirector->refine(result->plan)) {
+        return;
+    }
+    kLogger.info() << "Local refinement:" << result->changes.join(QStringLiteral(", "))
+                   << "- score" << result->serverScore << "->" << result->score;
+    m_plan = result->plan;
+    m_localChanges = result->changes;
+    emit changed();
+}
+
+void SmartMixAssist::onDirectorStateChanged(SmartMixDirector::State state) {
+    if (state != SmartMixDirector::State::Running || !m_pDirector->plan() ||
+            !m_options.transitionStarted) {
+        return;
+    }
+    if (const TrackPointer pIncoming = incomingTrack()) {
+        m_options.transitionStarted(pIncoming, transitionSource(m_pDirector->plan()->source));
+    }
 }
 
 std::optional<double> SmartMixAssist::outgoingPositionMs() const {

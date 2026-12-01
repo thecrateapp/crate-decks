@@ -325,6 +325,30 @@ TEST_F(CrateTransitionPlanTest, ReadsPolicyLimitsStrictly) {
     // The fields neither validate() nor limitViolations() reads are not
     // required.
     EXPECT_EQ(QString(), withLimits(QStringLiteral("phraseLengths"), QJsonValue::Undefined));
+    // The local refinement's lengths: whole bars, when there are any.
+    EXPECT_EQ(QStringLiteral("plan.policyLimits.phraseLengths holds a bad length"),
+            withLimits(QStringLiteral("phraseLengths"), QJsonArray{8, 0}));
+    EXPECT_EQ(QStringLiteral("plan.policyLimits.phraseLengths holds a bad length"),
+            withLimits(QStringLiteral("phraseLengths"), QJsonArray{8, 12.5}));
+    EXPECT_EQ(QStringLiteral("plan.policyLimits.phraseLengths is not an array"),
+            withLimits(QStringLiteral("phraseLengths"), 16));
+}
+
+TEST_F(CrateTransitionPlanTest, ReadsPhraseLengthsShortestFirst) {
+    QJsonObject json = object(QStringLiteral("synthetic-assist-long-blend.json"));
+    QJsonObject limits = json.value(QStringLiteral("policyLimits")).toObject();
+    limits.insert(QStringLiteral("phraseLengths"), QJsonArray{32, 8, 16});
+    json.insert(QStringLiteral("policyLimits"), limits);
+    const auto result = TransitionPlan::fromJson(json);
+    ASSERT_TRUE(result.ok()) << result.error().message.toStdString();
+    ASSERT_TRUE(result.value().policyLimits.has_value());
+    EXPECT_EQ((QList<int>{8, 16, 32}), result.value().policyLimits->phraseLengths);
+    // A plan of the server is the server's, without stem actions
+    EXPECT_EQ(TransitionPlan::Source::Server, result.value().source);
+    EXPECT_FALSE(result.value().stemActions.any());
+    EXPECT_EQ(QStringLiteral("deterministic"), crate::transitionSource(result.value().source));
+    EXPECT_EQ(QStringLiteral("decks_local"),
+            crate::transitionSource(TransitionPlan::Source::DecksLocal));
 }
 
 // Planner v3 in Decks (plan F6b.PR1): the candidate menu and the limits the

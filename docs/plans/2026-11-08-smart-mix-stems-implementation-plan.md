@@ -509,6 +509,24 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 - `smartmixdirector_refinement_test.cpp`:
   - `never switches plans in Preparing or Running`.
 
+**Implemented (ST7, 2026-11-30).** Branch `feat/decks-local-refinement`, on `main` before ST6.PR2.
+
+- **Evidence:** `crate::StemEvidence` reads where each track has drums, bass and vocals from its `stem-analysis/1` levels, with the server's presence cuts (`STEM_PRESENCE_CUTS`) on a 1.25 s mean instead of a phrase mean. ST5 does not keep the local analysis, so `crate::StemEvidenceStore` (`src/crate/smartmix/stemevidencestore.{h,cpp}`) computes it from the track's valid sidecar (`analyzeStemSidecar()`, the same `StemAnalyzer`), on a worker thread, once per sidecar, for the last 16 tracks. It covers server stems and local separations alike: it reads what the decks play. Auto DJ asks for it whenever it asks for the next plans.
+- **`LocalRefiner`:** the server's v3 score, with its weights (`CandidateWeights`), on the candidate's breakdown; its stem terms (voice on voice, bass on bass, drums-only entry, vocal-free exit) are measured every 50 ms of the transition as the director plays it (`curves.h`). Without evidence it scores exactly as the server (`ScoresAsTheServerWithoutLocalEvidence`). Options: each menu entry, its length stepped along the server's `phraseLengths` (Decks now reads them; from the same cue, unless the menu has that window), and, on decks that play stems, the three stem actions. Actions only remove a measured collision (they earn no bonus), and each change costs 0.01. Every option passes `PlanValidator`; the server's plan stays unless one scores higher.
+- **`PlanValidator`:** `no_policy_limits`, `does_not_fit`, the server's `limit_violations` codes, and three codes for stem actions that do not suit the plan.
+- **D15:** `SmartMixDirector::refine()` takes a refinement only while Armed, before the incoming deck is prepared; a held (prepared) transition is final. Auto DJ refines the plan it handed the director as soon as both tracks' evidence is known; the assistant refines the plan it shows (and the director's, while Armed).
+- **Plan view:** the assistant's head reads `SMART MIX · LOCAL` for a refinement, the planner row ends in `local`, and the mode row names the stem actions.
+- **`transition_source`:** the incoming track's play event carries `deterministic` or `decks_local` (`HistoryReporter::noteTransition()`, when the director starts the incoming deck).
+- **Stem actions:** `LocalRefiner` picks them and `TransitionPlan::stemActions` carries them, but none is picked until the decks play stems: `deckPlaysStems` and the director's execution come with ST6 (ST6.PR2 executes `TransitionPlan::stemActions`).
+- **Tests:** `localrefiner_test.cpp` (8), `planvalidator_test.cpp` (5), `smartmixdirector_refinement_test.cpp` (4), `stemevidencestore_test.cpp` (3), `CrateSmartMixAssistTest.ShowsALocalRefinementOfThePlan`, `HistoryReporterTest.SendsTheTransitionSourceOfASmartMixEntry` and `CrateTransitionPlanTest.ReadsPhraseLengthsShortestFirst`.
+
+**Where the code differs from this plan (for Diego):**
+- **Phrase shifts** (SM3-D1, −1/0/+1) are not made locally: neither the plan nor Decks' `MixProfile` carries phrase boundaries. The menu already spans the neighbouring phrases (its entries differ in `outgoingPhrase` and `incomingPhrase`), so choosing an entry is the shift. Proposal: keep it so; if explicit shifts are wanted, the server adds each candidate's phrase spans to `candidates`.
+- **Length steps** keep the server's alignment, harmonic, stability and position of the original length; STEM-G2 measures whether that approximation holds (measurement plan, question 4).
+- **`transition_source` is not stored:** the server accepts the field and drops it since the AI refinement went (`test_play_event_ignores_transition_source` in the monorepo). Storing `decks_local` is a server change outside S1–S7. Proposal: add it to S6 (an optional `transition_source` of `deterministic` or `decks_local` stored with the play event) in the next server release.
+
+TEST_GAP: whether the refinement sounds better is STEM-G2's question, on rendered transitions ([measurement plan](2026-11-30-stem-g2-measurement-plan.md)).
+
 **Gate STEM-G2 (Diego):** stems playback and local refinement in a real set, with a real DJ setup.
 
 **Decided (Diego, 2026-11-10):** Diego has no DJ gear, so the real set is replaced by automatic metrics on rendered transitions, as in SM5: beat phase in the overlap (Beat This!), voice on voice (YAMNet) and EBU R128 level jumps, plus the deviation CSVs. Transitions are rendered offline with and without stems and local refinement over the same pairs, and Diego approves the gate on the report. The agent still stops at it.

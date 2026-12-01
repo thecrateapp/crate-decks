@@ -31,6 +31,7 @@ class PlaylistDAO;
 namespace crate {
 
 class CratePreferences;
+class StemEvidenceStore;
 
 /// Whether Auto DJ offers Crate Smart Mix: one of these answers of
 /// `GET /api/capabilities` announces `beatmatch` in
@@ -74,6 +75,12 @@ bool autoDjSmartMixOffered();
 /// mixing EQ on (eqmap::isDefaultEqOn()), and with the set history. The
 /// director plays the server's pick or the next entry of its menu that fits
 /// (TransitionPlan::playable()). Keylock follows the Smart Mix preference.
+///
+/// With local stem evidence (Options::pStemEvidence), the plan the director
+/// took is refined on the decks' stems (LocalRefiner, plan ST7) while the
+/// director is still Armed, at once or as soon as the evidence of both
+/// tracks is known; the director takes it only before Preparing (D15). The
+/// decks' tracks have their evidence asked for whenever the next plans are.
 class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::TransitionDirector {
     Q_OBJECT
   public:
@@ -119,6 +126,16 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
         SetHistory* pSetHistory = nullptr;
         /// Whether these decks have the default mixing EQ, on.
         std::function<bool(const QStringList& deckGroups)> defaultEqOn;
+        /// The decks' local stem evidence, for Decks' local refinement of
+        /// the plans (STEM-D10); not owned, and no refinement without it.
+        StemEvidenceStore* pStemEvidence = nullptr;
+        /// Whether a deck plays its track's stems (ST6), so that the
+        /// refinement may add stem actions; none does without it.
+        std::function<bool(const QString& group)> deckPlaysStems;
+        /// The director started the incoming track with a plan of this
+        /// `transition_source` (transitionSource()), for its play event.
+        std::function<void(const TrackPointer& pIncoming, const QString& transitionSource)>
+                transitionStarted;
         /// The director; the app's one without it.
         std::unique_ptr<SmartMixDirector> pDirector;
         /// Changes closer than this ask for plans once.
@@ -166,6 +183,13 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     void requestAhead(const QStringList& queue);
     void onDirectorFinished();
     void noteLimits(const QString& serverId, const TransitionPlan& plan);
+    /// Gives the director the server's plan and refines it on the decks'
+    /// stems.
+    void handPlan(const TransitionPlan& plan);
+    /// The local refinement of the armed transition's plan, while it may
+    /// still change.
+    void refineArmed();
+    void onDirectorStateChanged(SmartMixDirector::State state);
     bool autoDjInSmartMix() const;
     /// Auto DJ's two decks: the first left one and the first right one.
     QStringList autoDjDecks() const;
@@ -185,6 +209,11 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     /// Counts the transitions, so the plan of an old one is not given to a
     /// new one.
     quint64 m_transition = 0;
+    /// The decks of the transition handed over last, and the server's plan
+    /// the director took for it, with its menu.
+    QString m_fromGroup;
+    QString m_toGroup;
+    std::optional<TransitionPlan> m_serverPlan;
     /// The policy limits the last plans of each server brought.
     QHash<QString, TransitionPlanLimits> m_limits;
     QTimer m_settleTimer;

@@ -35,11 +35,13 @@ class Outbox;
 /// The events go through the Outbox, each with a random UUID as
 /// `client_event_id` that its retries keep, so the server counts it once.
 /// They carry `device_type`, `app_platform` and `play_source_type`
-/// `decks`. The now playing state (`POST /api/me/now-playing`) goes straight
-/// to the server when a Crate track takes the air and every 60 s while it
-/// stays, with the deck (1-4) and the run's mix session; when it leaves the
-/// air, `{"playing": false}` clears it. Losing a heartbeat is harmless: the
-/// server lets the state expire after 90 s.
+/// `decks`, and a track that a Smart Mix transition brought in carries how
+/// it was planned as `transition_source` (noteTransition()). The now playing
+/// state (`POST /api/me/now-playing`) goes straight to the server when a Crate
+/// track takes the air and every 60 s while it stays, with the deck (1-4) and
+/// the run's mix session; when it leaves the air, `{"playing": false}` clears
+/// it. Losing a heartbeat is harmless: the server lets the state expire after
+/// 90 s.
 class HistoryReporter : public QObject {
     Q_OBJECT
   public:
@@ -82,6 +84,12 @@ class HistoryReporter : public QObject {
     /// Ends the current track as if another one took the air: at shutdown,
     /// so that its play event is stored for the next run.
     void finish();
+    /// A Smart Mix transition started `pTrack` with a plan of this
+    /// `transition_source` (server S6: `deterministic` for the server's
+    /// plan, `decks_local` for Decks' local refinement, STEM-D10). Its play
+    /// event carries it: the track's next time on air, or the current one
+    /// if it took the air already. Only the last transition is kept.
+    void noteTransition(const TrackPointer& pTrack, const QString& transitionSource);
 
   private:
     struct Current {
@@ -93,6 +101,8 @@ class HistoryReporter : public QObject {
         /// When it left the air last; null while on air.
         QDateTime leftAirAt;
         qint64 playedMs = 0;
+        /// `transition_source`, if a Smart Mix transition brought it in.
+        QString transitionSource;
     };
 
     void begin(const TrackPointer& pTrack, const std::optional<cache::TrackKey>& crateTrack);
@@ -110,6 +120,10 @@ class HistoryReporter : public QObject {
 
     Options m_options;
     std::optional<Current> m_current;
+    /// The last Smart Mix transition's incoming track (its location) and
+    /// `transition_source`, until that track takes the air.
+    QString m_transitionLocation;
+    QString m_transitionSource;
     int m_deckIndex = -1;
     /// Tells the current heartbeat timer from abandoned ones.
     quint64 m_heartbeat = 0;

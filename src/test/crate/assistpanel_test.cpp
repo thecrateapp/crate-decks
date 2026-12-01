@@ -32,6 +32,7 @@
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/smartmixassist.h"
 #include "crate/smartmix/smartmixdirector.h"
+#include "crate/smartmix/stemevidencestore.h"
 #include "crate/ui/widgets/transitionplanview.h"
 #include "crate/ui/widgets/transitionplanviewmodel.h"
 #include "mixer/playerinfo.h"
@@ -188,6 +189,7 @@ class CrateSmartMixAssistTest : public MixxxTest {
                 std::make_unique<FakeEnvironment>(&m_now));
         options.settleTime = std::chrono::milliseconds(1);
         options.pPreferences = m_pPreferences;
+        options.pStemEvidence = m_pStemEvidence;
         m_pAssist = std::make_unique<SmartMixAssist>(std::move(options));
     }
 
@@ -227,7 +229,11 @@ class CrateSmartMixAssistTest : public MixxxTest {
 
     /// Answers the open plan requests with the fixture `name`.
     void answerPlans(const QString& name = QStringLiteral("real-beatmatch.json")) {
-        const QJsonObject plan = fixture(name);
+        answerPlans(fixture(name));
+    }
+
+    /// Answers the open plan requests with `plan`.
+    void answerPlans(const QJsonObject& plan) {
         for (const auto& sent : std::as_const(m_network.sent)) {
             if (sent.request.url().path() != kPlansPath || !sent.pReply ||
                     sent.pReply->isFinished()) {
@@ -290,6 +296,8 @@ class CrateSmartMixAssistTest : public MixxxTest {
     std::unique_ptr<crate::PlanClient> m_pPlans;
     /// The assistant's preferences; none by default.
     crate::CratePreferences* m_pPreferences = nullptr;
+    /// The decks' local stem evidence; none by default.
+    crate::StemEvidenceStore* m_pStemEvidence = nullptr;
     std::unique_ptr<SmartMixAssist> m_pAssist;
 };
 
@@ -564,6 +572,7 @@ TEST_F(CrateSmartMixAssistTest, ShowsPlanForLoadedDecks) {
     ASSERT_TRUE(waitFor([&] { return m_pAssist->status() == Status::Ready; }));
 
     EXPECT_TRUE(panel.statusText().startsWith(QStringLiteral("Plan ready")));
+    EXPECT_EQ(QStringLiteral("Smart Mix"), panel.eyebrowText());
     EXPECT_EQ(QStringLiteral("outgoing.mp3 → incoming.mp3"), panel.titleText());
     EXPECT_EQ(QStringLiteral("Beatmatch"), panel.modeText());
     EXPECT_EQ(QStringLiteral("Ready"), panel.stateText());
@@ -582,6 +591,85 @@ TEST_F(CrateSmartMixAssistTest, ShowsPlanForLoadedDecks) {
     EXPECT_TRUE(panel.prepareButton()->isEnabled());
     EXPECT_TRUE(panel.executeButton()->isEnabled());
     EXPECT_FALSE(panel.cancelButton()->isEnabled());
+}
+
+// Decks' local refinement (plan ST7): the server's menu scored again on the
+// decks' stems. The crossfade menu of real-v3-menu-response.json on the
+// decks' tracks: its pick mixes into the outgoing vocals, which come in at
+// 3:00, while the incoming track sings from the start; its second option
+// leaves the outgoing deck before them. The panel shows the refinement as
+// `SMART MIX · LOCAL`, and the director plays it.
+TEST_F(CrateSmartMixAssistTest, ShowsALocalRefinementOfThePlan) {
+    QJsonObject menu = fixture(QStringLiteral("real-v3-menu-response.json"))
+                               .value(QStringLiteral("plans"))
+                               .toArray()
+                               .at(1)
+                               .toObject();
+    const auto onTheDecks = [](QJsonObject plan) {
+        plan.insert(QStringLiteral("outgoingTrackEntityUid"), kOutgoingUid);
+        plan.insert(QStringLiteral("incomingTrackEntityUid"), kIncomingUid);
+        return plan;
+    };
+    menu = onTheDecks(menu);
+    QJsonArray candidates = menu.value(QStringLiteral("candidates")).toArray();
+    for (qsizetype i = 0; i < candidates.size(); ++i) {
+        QJsonObject candidate = candidates.at(i).toObject();
+        candidate.insert(QStringLiteral("plan"),
+                onTheDecks(candidate.value(QStringLiteral("plan")).toObject()));
+        candidates.replace(i, candidate);
+    }
+    menu.insert(QStringLiteral("candidates"), candidates);
+
+    crate::StemEvidenceStore::Options evidence;
+    evidence.stemsKey = [](const TrackPointer& pTrack) {
+        return pTrack->getLocation();
+    };
+    evidence.analyze = [outgoing = m_outgoingFile](const TrackPointer& pTrack) {
+        const bool isOutgoing = pTrack->getLocation() == outgoing;
+        const qint64 durationMs =
+                std::llround((isOutgoing ? kOutgoingSeconds : kIncomingSeconds) * 1000.0);
+        crate::StemAnalysis analysis;
+        analysis.durationMs = durationMs;
+        const int windows = static_cast<int>(durationMs / crate::StemAnalysis::kHopMs) + 1;
+        analysis.levels = {QByteArray(windows, static_cast<char>(200)),
+                QByteArray(windows, 0),
+                QByteArray(windows, 0),
+                QByteArray(windows, static_cast<char>(200))};
+        if (isOutgoing) {
+            // Its vocals come in at 3:00
+            for (int window = 0; window < 180000 / crate::StemAnalysis::kHopMs; ++window) {
+                analysis.levels[3][window] = 0;
+            }
+        }
+        return std::optional<crate::StemAnalysis>(analysis);
+    };
+    crate::StemEvidenceStore store(evidence);
+    m_pStemEvidence = &store;
+    crate::AssistPanel panel;
+    loadDecks(250000.0);
+    makeAssist();
+    panel.setAssist(m_pAssist.get());
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    answerPlans(menu);
+    ASSERT_TRUE(waitFor([this] {
+        return m_pAssist->plan() &&
+                m_pAssist->plan()->source == crate::TransitionPlan::Source::DecksLocal;
+    }));
+
+    EXPECT_EQ(1, m_pAssist->plan()->candidateIndex);
+    EXPECT_EQ(170490, m_pAssist->plan()->outgoingCueMs);
+    EXPECT_EQ(QStringList{QStringLiteral("option 2")}, m_pAssist->localChanges());
+    EXPECT_EQ(QStringLiteral("Smart Mix · Local"), panel.eyebrowText());
+    EXPECT_TRUE(panel.metadata(QStringLiteral("Planner")).endsWith(QStringLiteral(" · local")))
+            << panel.metadata(QStringLiteral("Planner")).toStdString();
+
+    // The director plays the refinement, and the server's plan stays out
+    ASSERT_TRUE(m_pAssist->execute());
+    ASSERT_TRUE(m_pAssist->director()->plan().has_value());
+    EXPECT_EQ(crate::TransitionPlan::Source::DecksLocal,
+            m_pAssist->director()->plan()->source);
+    EXPECT_EQ(170490, m_pAssist->director()->plan()->outgoingCueMs);
+    m_pAssist.reset();
 }
 
 // The plan's timeline under the host (plan V3.PR1b): there while there is a

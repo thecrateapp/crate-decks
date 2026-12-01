@@ -11,6 +11,7 @@
 #include "crate/cratepreferences.h"
 #include "crate/crateservers.h"
 #include "crate/library/crateprefetcher.h"
+#include "crate/smartmix/stemevidencestore.h"
 #include "library/dao/playlistdao.h"
 #include "mixer/playerinfo.h"
 #include "moc_autodjsmartmixadapter.cpp"
@@ -49,6 +50,11 @@ std::optional<double> deckControl(const QString& group, const QString& item) {
         return std::nullopt;
     }
     return pControl->get();
+}
+
+qint64 deckDurationMs(const QString& group) {
+    return static_cast<qint64>(
+            std::llround(deckControl(group, QStringLiteral("duration")).value_or(0.0) * 1000.0));
 }
 
 } // namespace
@@ -93,6 +99,17 @@ AutoDJSmartMixAdapter::AutoDJSmartMixAdapter(Options options, QObject* pParent)
             this,
             &AutoDJSmartMixAdapter::onDirectorFinished,
             Qt::QueuedConnection);
+    connect(m_pDirector.get(),
+            &SmartMixDirector::stateChanged,
+            this,
+            &AutoDJSmartMixAdapter::onDirectorStateChanged);
+    if (m_options.pStemEvidence) {
+        // The evidence of a deck's track came: the armed plan may be refined
+        connect(m_options.pStemEvidence,
+                &StemEvidenceStore::ready,
+                this,
+                &AutoDJSmartMixAdapter::refineArmed);
+    }
     if (PlaylistDAO* pDao = m_options.pPlaylistDao) {
         connect(pDao, &PlaylistDAO::tracksAdded, this, &AutoDJSmartMixAdapter::scheduleRefresh);
         connect(pDao, &PlaylistDAO::tracksMoved, this, &AutoDJSmartMixAdapter::scheduleRefresh);
@@ -228,6 +245,9 @@ bool AutoDJSmartMixAdapter::startTransition(AutoDJProcessor* pProcessor,
         kLogger.info() << "The director cannot take" << fromGroup << "->" << toGroup;
         return false;
     }
+    m_fromGroup = fromGroup;
+    m_toGroup = toGroup;
+    m_serverPlan.reset();
     const PlanEdge edge{outgoing->entityUid, incoming->entityUid, QString(), QString()};
     const PlanContext context = contextFor(serverId);
     if (m_options.pSetHistory) {
@@ -235,7 +255,7 @@ bool AutoDJSmartMixAdapter::startTransition(AutoDJProcessor* pProcessor,
     }
     if (const auto plan = pPlans->cachedPlan(edge, context)) {
         noteLimits(serverId, *plan);
-        m_pDirector->setPlan(*plan);
+        handPlan(*plan);
         return true;
     }
     const quint64 transition = m_transition;
@@ -255,7 +275,7 @@ bool AutoDJSmartMixAdapter::startTransition(AutoDJProcessor* pProcessor,
                 }
                 const TransitionPlan& plan = results.plans.front().value();
                 noteLimits(serverId, plan);
-                m_pDirector->setPlan(plan);
+                handPlan(plan);
             });
     return true;
 }
@@ -303,13 +323,8 @@ double AutoDJSmartMixAdapter::transitionLeadSeconds(AutoDJProcessor* pProcessor,
     if (!plan) {
         return kMinLeadSeconds;
     }
-    const auto durationMs = [](const QString& group) {
-        return static_cast<qint64>(
-                std::llround(deckControl(group, QStringLiteral("duration")).value_or(0.0) *
-                        1000.0));
-    };
     const double lead = leadSecondsFor(
-            *plan, durationMs(fromGroup), durationMs(toGroup), fadeBeginSecond);
+            *plan, deckDurationMs(fromGroup), deckDurationMs(toGroup), fadeBeginSecond);
     kLogger.info() << "Handover lead" << lead << "s for" << fromGroup << "->" << toGroup
                    << "(Auto DJ's fade at" << fadeBeginSecond << "s)";
     return lead;
@@ -348,6 +363,51 @@ void AutoDJSmartMixAdapter::onDirectorFinished() {
         m_options.pSetHistory->record(*m_pDirector->plan(), report.durationMs);
     }
     scheduleRefresh();
+}
+
+void AutoDJSmartMixAdapter::handPlan(const TransitionPlan& plan) {
+    if (m_pDirector->setPlan(plan)) {
+        m_serverPlan = plan;
+        refineArmed();
+    }
+}
+
+void AutoDJSmartMixAdapter::refineArmed() {
+    if (!m_options.pStemEvidence || !m_serverPlan ||
+            m_pDirector->state() != SmartMixDirector::State::Armed || !m_pDirector->plan() ||
+            m_pDirector->plan()->source != TransitionPlan::Source::Server) {
+        return;
+    }
+    const TrackPointer pOutgoing = trackOn(m_fromGroup);
+    const TrackPointer pIncoming = trackOn(m_toGroup);
+    if (!pOutgoing || !pIncoming) {
+        return;
+    }
+    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(m_fromGroup) &&
+            m_options.deckPlaysStems(m_toGroup);
+    const auto result = m_options.pStemEvidence->refine(*m_serverPlan,
+            pOutgoing,
+            deckDurationMs(m_fromGroup),
+            pIncoming,
+            deckDurationMs(m_toGroup),
+            stems);
+    if (!result || !result->refined) {
+        return;
+    }
+    if (m_pDirector->refine(result->plan)) {
+        kLogger.info() << "Local refinement:" << result->changes.join(QStringLiteral(", "))
+                       << "- score" << result->serverScore << "->" << result->score;
+    }
+}
+
+void AutoDJSmartMixAdapter::onDirectorStateChanged(SmartMixDirector::State state) {
+    if (state != SmartMixDirector::State::Running || !m_pDirector->plan() ||
+            !m_options.transitionStarted) {
+        return;
+    }
+    if (const TrackPointer pIncoming = trackOn(m_toGroup)) {
+        m_options.transitionStarted(pIncoming, transitionSource(m_pDirector->plan()->source));
+    }
 }
 
 void AutoDJSmartMixAdapter::noteLimits(const QString& serverId, const TransitionPlan& plan) {
@@ -396,6 +456,11 @@ void AutoDJSmartMixAdapter::requestAhead(const QStringList& queue) {
     const QStringList decks = autoDjDecks();
     for (const QString& group : decks) {
         const TrackPointer pTrack = trackOn(group);
+        if (pTrack && m_options.pStemEvidence) {
+            // Ready before the director arms, a couple of seconds before
+            // Preparing
+            m_options.pStemEvidence->prefetch(pTrack);
+        }
         if (pTrack && deckControl(group, QStringLiteral("play")).value_or(0.0) > 0.0) {
             ++playing;
             onAir = pTrack->getLocation();
