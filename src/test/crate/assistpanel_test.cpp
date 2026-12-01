@@ -20,6 +20,7 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -190,6 +191,7 @@ class CrateSmartMixAssistTest : public MixxxTest {
         options.settleTime = std::chrono::milliseconds(1);
         options.pPreferences = m_pPreferences;
         options.pStemEvidence = m_pStemEvidence;
+        options.deckPlaysStems = m_deckPlaysStems;
         m_pAssist = std::make_unique<SmartMixAssist>(std::move(options));
     }
 
@@ -298,6 +300,8 @@ class CrateSmartMixAssistTest : public MixxxTest {
     crate::CratePreferences* m_pPreferences = nullptr;
     /// The decks' local stem evidence; none by default.
     crate::StemEvidenceStore* m_pStemEvidence = nullptr;
+    /// Whether a deck plays its stems; none by default.
+    std::function<bool(const QString& group)> m_deckPlaysStems;
     std::unique_ptr<SmartMixAssist> m_pAssist;
 };
 
@@ -669,6 +673,95 @@ TEST_F(CrateSmartMixAssistTest, ShowsALocalRefinementOfThePlan) {
     EXPECT_EQ(crate::TransitionPlan::Source::DecksLocal,
             m_pAssist->director()->plan()->source);
     EXPECT_EQ(170490, m_pAssist->director()->plan()->outgoingCueMs);
+    m_pAssist.reset();
+}
+
+// Stems from the sidecar to the mix (ST6 with ST7): both decks play their
+// stems, both tracks sing all along, so no entry of the menu avoids the
+// collision; the local refinement mutes the outgoing vocals instead, and
+// the director fades them out on the outgoing deck's vocals stem.
+TEST_F(CrateSmartMixAssistTest, PlaysTheStemActionsOfALocalRefinement) {
+    QJsonObject menu = fixture(QStringLiteral("real-v3-menu-response.json"))
+                               .value(QStringLiteral("plans"))
+                               .toArray()
+                               .at(1)
+                               .toObject();
+    const auto onTheDecks = [](QJsonObject plan) {
+        plan.insert(QStringLiteral("outgoingTrackEntityUid"), kOutgoingUid);
+        plan.insert(QStringLiteral("incomingTrackEntityUid"), kIncomingUid);
+        return plan;
+    };
+    menu = onTheDecks(menu);
+    QJsonArray candidates = menu.value(QStringLiteral("candidates")).toArray();
+    for (qsizetype i = 0; i < candidates.size(); ++i) {
+        QJsonObject candidate = candidates.at(i).toObject();
+        candidate.insert(QStringLiteral("plan"),
+                onTheDecks(candidate.value(QStringLiteral("plan")).toObject()));
+        candidates.replace(i, candidate);
+    }
+    menu.insert(QStringLiteral("candidates"), candidates);
+
+    // The stems of both decks (ST6.PR1): their count and volumes
+    const auto vocals = [](const QString& deck) {
+        return ConfigKey(deck.chopped(1) + QStringLiteral("_Stem4]"), QStringLiteral("volume"));
+    };
+    for (const QString& deck : {kDeck1, kDeck2}) {
+        addControl(deck, QStringLiteral("stem_count"), 4.0);
+        for (int stem = 1; stem <= 4; ++stem) {
+            const QString group =
+                    deck.chopped(1) + QStringLiteral("_Stem") + QString::number(stem) + QChar(']');
+            addControl(group, QStringLiteral("volume"), 1.0);
+            addControl(group, QStringLiteral("mute"), 0.0);
+        }
+    }
+    m_deckPlaysStems = [](const QString& group) {
+        return ControlObject::get(ConfigKey(group, QStringLiteral("stem_count"))) >= 4.0;
+    };
+
+    crate::StemEvidenceStore::Options evidence;
+    evidence.stemsKey = [](const TrackPointer& pTrack) {
+        return pTrack->getLocation();
+    };
+    evidence.analyze = [outgoing = m_outgoingFile](const TrackPointer& pTrack) {
+        const qint64 durationMs = std::llround(
+                (pTrack->getLocation() == outgoing ? kOutgoingSeconds : kIncomingSeconds) *
+                1000.0);
+        crate::StemAnalysis analysis;
+        analysis.durationMs = durationMs;
+        const int windows = static_cast<int>(durationMs / crate::StemAnalysis::kHopMs) + 1;
+        // Drums and vocals from start to end
+        analysis.levels = {QByteArray(windows, static_cast<char>(200)),
+                QByteArray(windows, 0),
+                QByteArray(windows, 0),
+                QByteArray(windows, static_cast<char>(200))};
+        return std::optional<crate::StemAnalysis>(analysis);
+    };
+    crate::StemEvidenceStore store(evidence);
+    m_pStemEvidence = &store;
+    loadDecks(250000.0);
+    makeAssist();
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    answerPlans(menu);
+    ASSERT_TRUE(waitFor([this] {
+        return m_pAssist->plan() &&
+                m_pAssist->plan()->source == crate::TransitionPlan::Source::DecksLocal;
+    }));
+    ASSERT_TRUE(m_pAssist->plan()->stemActions.muteOutgoingVocals);
+
+    ASSERT_TRUE(m_pAssist->execute());
+    SmartMixDirector* pDirector = m_pAssist->director();
+    for (double elapsed = 0.0;
+            pDirector->state() != SmartMixDirector::State::Running && elapsed < 300000.0;
+            elapsed += kTickMs) {
+        play(kTickMs);
+    }
+    ASSERT_EQ(SmartMixDirector::State::Running, pDirector->state());
+    EXPECT_TRUE(pDirector->report().stemActions.muteOutgoingVocals);
+    EXPECT_EQ(1.0, ControlObject::get(vocals(kDeck1)));
+    // The first eighth of the overlap fades them out
+    play(pDirector->report().durationMs * 0.2);
+    EXPECT_EQ(0.0, ControlObject::get(vocals(kDeck1)));
+    EXPECT_EQ(1.0, ControlObject::get(vocals(kDeck2)));
     m_pAssist.reset();
 }
 
