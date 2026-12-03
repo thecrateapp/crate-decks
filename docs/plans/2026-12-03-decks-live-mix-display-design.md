@@ -100,8 +100,8 @@ complete file of the audio cache. Nothing for local files; a download already sh
 
 `TransitionPlanViewModel` gains the two curves, from the director's own functions: `curves::bassCutDb()` (flat with
 no bass handoff, and left out when the bass stems swap instead) and `curves::crossfade()`. The crossfader lane is the
-planned blend: the physical position also depends on the DJ's crossfader curve. Both lanes use their own stroke
-pattern from the tokens. In a pane too short for all the lanes, these two go first, then the view falls back as it
+planned blend: the physical position also depends on the DJ's crossfader curve. The low EQ lane takes the bass
+swap's stroke pattern, the same aspect; the crossfader gets its own pattern in the tokens. In a pane too short for all the lanes, these two go first, then the view falls back as it
 does today.
 
 ## Layout
