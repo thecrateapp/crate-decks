@@ -5525,6 +5525,7 @@ if(CRATE)
       src/crate/client/cratejson.cpp
       src/crate/db/crateserverprofiles.cpp
       src/crate/db/crateserverschema.cpp
+      src/crate/grid/barlines.cpp
       src/crate/inference/modelstore.cpp
       src/crate/library/crateeventsubscriber.cpp
       src/crate/library/cratelibraryjson.cpp
@@ -5644,6 +5645,7 @@ if(CRATE)
         src/test/crate/audiocache_test.cpp
         src/test/crate/autodjcratepending_test.cpp
         src/test/crate/autodjsmartmix_test.cpp
+        src/test/crate/barlines_test.cpp
         src/test/crate/autodjsmartmixlive_test.cpp
         src/test/crate/deckdisplaycontrols_test.cpp
         src/test/crate/decksg4render_test.cpp
