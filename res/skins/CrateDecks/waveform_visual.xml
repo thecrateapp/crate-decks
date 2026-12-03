@@ -3,7 +3,7 @@
   logo's bands on A and C, cold greys on B and D (wavePaletteDeckAC keeps
   the reserve, greys everywhere, one token away), beats at 20 % and bars at
   40 % of textPrimary (the beat grid opacity is a preference), playhead in
-  textPrimary and cues in the deck colour.
+  textPrimary and cues in the deck colour; Smart Mix marks its transition.
 Variables:
   ChanNum : deck number, 1 to 4
   Pair    : AC or BD
@@ -83,6 +83,35 @@ Variables:
           <VisibilityControl>[Skin],show_intro_outro_cues</VisibilityControl>
           <Text>OUTRO</Text>
           <Align>bottom|right</Align>
+          <Color><Variable name="DeckColor"/></Color>
+          <TextColor><Variable name="CrateBgApp"/></TextColor>
+        </Mark>
+        <!-- Smart Mix's transition (crate::DeckDisplayControls) -->
+        <Mark>
+          <Control>crate_mix_start_position</Control>
+          <Text>MIX START</Text>
+          <Align>top|right</Align>
+          <Color><Variable name="DeckColor"/></Color>
+          <TextColor><Variable name="CrateBgApp"/></TextColor>
+        </Mark>
+        <Mark>
+          <Control>crate_mix_entry_position</Control>
+          <Text>ENTRY</Text>
+          <Align>top|right</Align>
+          <Color><Variable name="DeckColor"/></Color>
+          <TextColor><Variable name="CrateBgApp"/></TextColor>
+        </Mark>
+        <Mark>
+          <Control>crate_bass_swap_position</Control>
+          <Text>BASS SWAP</Text>
+          <Align>top|right</Align>
+          <Color><Variable name="DeckColor"/></Color>
+          <TextColor><Variable name="CrateBgApp"/></TextColor>
+        </Mark>
+        <Mark>
+          <Control>crate_mix_end_position</Control>
+          <Text>EXIT</Text>
+          <Align>top|right</Align>
           <Color><Variable name="DeckColor"/></Color>
           <TextColor><Variable name="CrateBgApp"/></TextColor>
         </Mark>

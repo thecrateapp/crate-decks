@@ -5603,6 +5603,7 @@ if(CRATE)
       src/crate/ui/dialogs/preferenceschrome.cpp
       src/crate/ui/skin/crateserverstatus.cpp
       src/crate/ui/skin/crateskin.cpp
+      src/crate/ui/skin/deckdisplaycontrols.cpp
       src/crate/ui/skin/decktrackfields.cpp
       src/crate/ui/skin/librarystyle.cpp
       src/crate/ui/skin/mixerstyle.cpp
@@ -5640,6 +5641,7 @@ if(CRATE)
         src/test/crate/autodjcratepending_test.cpp
         src/test/crate/autodjsmartmix_test.cpp
         src/test/crate/autodjsmartmixlive_test.cpp
+        src/test/crate/deckdisplaycontrols_test.cpp
         src/test/crate/decksg4render_test.cpp
         src/test/crate/cachestatusview_test.cpp
         src/test/crate/profilestore_test.cpp

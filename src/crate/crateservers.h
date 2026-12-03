@@ -22,6 +22,7 @@ class QNetworkAccessManager;
 
 namespace crate {
 
+class DeckDisplayControls;
 class LiveMix;
 
 class Client;
@@ -118,6 +119,10 @@ class CrateServers : public QObject {
     LiveMix* liveMix() const {
         return m_pLiveMix.get();
     }
+    /// The decks' controls of the live mix display. None before start().
+    DeckDisplayControls* deckControls() const {
+        return m_pDeckControls.get();
+    }
     playback::ProgressivePlayback* progressivePlayback() const {
         return m_pPlayback.get();
     }
@@ -212,6 +217,7 @@ class CrateServers : public QObject {
     std::unique_ptr<CratePreferences> m_pPreferences;
     std::unique_ptr<playback::ProgressivePlayback> m_pPlayback;
     std::unique_ptr<LiveMix> m_pLiveMix;
+    std::unique_ptr<DeckDisplayControls> m_pDeckControls;
     std::unique_ptr<cache::AudioCache> m_pAudioCache;
     std::unique_ptr<writeback::Outbox> m_pOutbox;
     std::unique_ptr<writeback::HistoryReporter> m_pHistory;

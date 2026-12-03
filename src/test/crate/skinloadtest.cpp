@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDirIterator>
+#include <QDomDocument>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -484,6 +485,28 @@ class CrateSkinLoadTest : public MixxxTest {
 TEST_F(CrateSkinLoadTest, CrateDecksSkinLoadsWithoutParserWarnings) {
     const QStringList warnings = loadSkin(kCrateDecks);
     EXPECT_TRUE(warnings.isEmpty()) << warnings.join(QLatin1Char('\n')).toStdString();
+}
+
+// The scrolling waveforms mark where Smart Mix starts, brings the other
+// track in, swaps the basses and leaves
+TEST_F(CrateSkinLoadTest, WaveformsDeclareTheMixMarks) {
+    QFile file(QDir(skinPath(kCrateDecks)).filePath(QStringLiteral("waveform_visual.xml")));
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    QDomDocument xml;
+    ASSERT_TRUE(static_cast<bool>(xml.setContent(&file)));
+    QMap<QString, QString> marks;
+    const QDomNodeList nodes = xml.elementsByTagName(QStringLiteral("Mark"));
+    for (int i = 0; i < nodes.size(); ++i) {
+        const QDomElement mark = nodes.at(i).toElement();
+        marks.insert(mark.firstChildElement(QStringLiteral("Control")).text(),
+                mark.firstChildElement(QStringLiteral("Text")).text());
+    }
+    EXPECT_EQ(QStringLiteral("MIX START"),
+            marks.value(QStringLiteral("crate_mix_start_position")));
+    EXPECT_EQ(QStringLiteral("ENTRY"), marks.value(QStringLiteral("crate_mix_entry_position")));
+    EXPECT_EQ(QStringLiteral("BASS SWAP"),
+            marks.value(QStringLiteral("crate_bass_swap_position")));
+    EXPECT_EQ(QStringLiteral("EXIT"), marks.value(QStringLiteral("crate_mix_end_position")));
 }
 
 TEST_F(CrateSkinLoadTest, IsDefaultSkin) {

@@ -20,12 +20,14 @@
 #include "crate/session/cratesecretstore.h"
 #include "crate/smartmix/livemix.h"
 #include "crate/stems/stemsidecar.h"
+#include "crate/ui/skin/deckdisplaycontrols.h"
 #include "crate/writeback/cratecorrections.h"
 #include "crate/writeback/cratecuesync.h"
 #include "crate/writeback/cratelikes.h"
 #include "crate/writeback/crateratings.h"
 #include "crate/writeback/historyreporter.h"
 #include "crate/writeback/outbox.h"
+#include "mixer/playerinfo.h"
 #include "util/db/dbconnectionpooled.h"
 #include "util/logger.h"
 
@@ -103,6 +105,18 @@ void CrateServers::start() {
     if (!m_pLiveMix) {
         // Before the skin, which shows it
         m_pLiveMix = std::make_unique<LiveMix>();
+    }
+    if (!m_pDeckControls) {
+        // Before the skin: its waveforms bind them
+        m_pDeckControls = std::make_unique<DeckDisplayControls>([](const QString& group) {
+            return PlayerInfo::instance().getTrackInfo(group);
+        });
+        connect(m_pLiveMix.get(),
+                &LiveMix::changed,
+                m_pDeckControls.get(),
+                [pMix = m_pLiveMix.get(), pControls = m_pDeckControls.get()] {
+                    pControls->showMix(pMix->snapshot());
+                });
     }
     if (!m_pPlayback) {
         // Before the skin: it binds the guards' controls
