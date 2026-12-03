@@ -355,6 +355,27 @@ void CachingReaderWorker::verifyFirstSound(const CachingReaderChunk* pChunk,
             qWarning() << "skipping verifyFirstSound()";
             return;
         }
+#if defined(__CRATE__) && defined(__STEM__)
+        // Decks (STEM-G2 finding 3): a stem source holds four stereo stems
+        // at full scale, and one may sound where their mix, the track's first
+        // sound, is still silent: the check reads their mix
+        if (channelCount == mixxx::audio::ChannelCount::stem()) {
+            const int stems = channelCount / mixxx::audio::ChannelCount::stereo();
+            auto stereo = mixxx::SampleBuffer(kNumSoundFrameToVerify *
+                    mixxx::audio::ChannelCount::stereo());
+            for (SINT frame = 0; frame < kNumSoundFrameToVerify; ++frame) {
+                for (int side = 0; side < 2; ++side) {
+                    CSAMPLE sum = 0;
+                    for (int stem = 0; stem < stems; ++stem) {
+                        sum += sampleBuffer.data()[frame * channelCount + 2 * stem + side];
+                    }
+                    stereo.data()[frame * 2 + side] = sum;
+                }
+            }
+            sampleBuffer.swap(stereo);
+            channelCount = mixxx::audio::ChannelCount::stereo();
+        }
+#endif
         if (AnalyzerSilence::verifyFirstSound(sampleBuffer.span(),
                     mixxx::audio::FramePos(1),
                     channelCount)) {

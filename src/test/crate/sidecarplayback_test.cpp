@@ -6,11 +6,14 @@
 #include <gtest/gtest.h>
 
 #include <QFile>
+#include <QMutex>
+#include <QStringList>
 #include <algorithm>
 #include <cmath>
 #include <memory>
 #include <numbers>
 
+#include "analyzer/analyzersilence.h"
 #include "analyzer/analyzertrack.h"
 #include "analyzer/analyzerwaveform.h"
 #include "control/controlobject.h"
@@ -51,6 +54,42 @@ double maxDifference(const std::vector<float>& a, const std::vector<float>& b) {
     }
     return difference;
 }
+
+/// Keeps the warnings logged while it lives, from any thread.
+class WarningLog {
+  public:
+    WarningLog() {
+        s_pLog = this;
+        m_previous = qInstallMessageHandler(&WarningLog::handle);
+    }
+    ~WarningLog() {
+        qInstallMessageHandler(m_previous);
+        s_pLog = nullptr;
+    }
+    int count(const QString& text) const {
+        const QMutexLocker lock(&m_mutex);
+        return static_cast<int>(std::count_if(m_warnings.cbegin(),
+                m_warnings.cend(),
+                [&text](const QString& warning) { return warning.contains(text); }));
+    }
+
+  private:
+    static void handle(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+        WarningLog* pLog = s_pLog;
+        if (pLog && type == QtWarningMsg) {
+            const QMutexLocker lock(&pLog->m_mutex);
+            pLog->m_warnings.append(message);
+        }
+        if (pLog && pLog->m_previous) {
+            pLog->m_previous(type, context, message);
+        }
+    }
+
+    static inline WarningLog* s_pLog = nullptr;
+    QtMessageHandler m_previous = nullptr;
+    mutable QMutex m_mutex;
+    QStringList m_warnings;
+};
 
 class SidecarPlaybackTest : public crate::test::SidecarDeckTest {
   protected:
@@ -94,6 +133,53 @@ TEST_F(SidecarPlaybackTest, ADeckWithNoStemTouchedPlaysTheOriginal) {
                 ControlObject::get(ConfigKey(stemGroup(m_sGroup1, stem), QStringLiteral("color"))))
                 << "stem " << stem;
     }
+}
+
+// STEM-G2 finding 3: a stem may sound where the mix is still silent (its
+// stems cancel), so a sidecar's first sound is its mix's, as the file's is.
+TEST_F(SidecarPlaybackTest, ASidecarKeepsTheFilesFirstSound) {
+    // Half a second of silence, then the music; the drums stem sounds from
+    // the start and `other`, the residual, cancels it
+    constexpr SINT kSilentFrames = kRate / 2;
+    const QString original = m_dir.filePath(QStringLiteral("late-start.wav"));
+    writeWav(original, kRate, kFrames, [](SINT frame, int channel) {
+        return frame < kSilentFrames ? 0 : musicSample(frame, channel, kRate);
+    });
+    writeSidecar(original, kFrames, [](int row, SINT frame) {
+        if (row > 1) {
+            return 0.0f;
+        }
+        const double t = static_cast<double>(frame) / kRate;
+        return static_cast<float>(0.3 * std::sin(2.0 * std::numbers::pi * 110.0 * t));
+    });
+    // The first sound as the analysis finds it in the file
+    std::vector<float> samples(static_cast<std::size_t>(2 * kFrames));
+    for (SINT frame = 0; frame < kFrames; ++frame) {
+        for (int channel = 0; channel < 2; ++channel) {
+            samples[static_cast<std::size_t>(2 * frame + channel)] = static_cast<float>(
+                    (frame < kSilentFrames ? 0 : musicSample(frame, channel, kRate)) /
+                    32768.0);
+        }
+    }
+    const SINT firstSound = AnalyzerSilence::findFirstSoundInChunk(samples) / 2;
+    ASSERT_GE(firstSound, kSilentFrames);
+    const auto loadWithFirstSound = [&](SINT frame) {
+        const TrackPointer pTrack = Track::newTemporary(original);
+        pTrack->createAndAddCue(mixxx::CueType::N60dBSound,
+                Cue::kNoHotCue,
+                mixxx::audio::FramePos(static_cast<double>(frame)),
+                mixxx::audio::kInvalidFramePos);
+        loadAndWait(m_pMixerDeck1.get(), pTrack);
+        EXPECT_EQ(4.0, stemCount(m_sGroup1));
+        renderDeck1FromStart(60);
+    };
+
+    WarningLog log;
+    loadWithFirstSound(firstSound);
+    EXPECT_EQ(0, log.count(QStringLiteral("First sound has been moved")));
+    // A first sound that did move is still told
+    loadWithFirstSound(firstSound + kRate / 10);
+    EXPECT_EQ(1, log.count(QStringLiteral("First sound has been moved")));
 }
 
 TEST_F(SidecarPlaybackTest, AnInvalidSidecarFallsBackToTheOriginal) {
