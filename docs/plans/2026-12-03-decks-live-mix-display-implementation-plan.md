@@ -282,3 +282,20 @@ It runs its own 10 Hz `QTimer` (`tick()`, and `refresh()` every tenth). The view
 - [ ] **Step 3:** If the waveforms are not painted, run `build/crate-decks --settingsPath "$(mktemp -d)"` on a virtual X display with software GL; if that fails too, list elements 2 and 4 for Diego's desktop check.
 - [ ] **Step 4:** `make checks BASE=origin/main`, `make test-asserts`, `python3 tools/crate-brand/inventory.py --check`, `ctest` in `build/`. Expected: all pass.
 - [ ] **Step 5: Commit** `test(decks): capture the live mix display`.
+
+## Results (2026-12-04)
+
+- `make checks BASE=origin/main`: passed. `ctest` in `build/`: 2324 of 2324. With assertions (`build-asserts/`):
+  2311 of 2317; the 6 failures were `CrateDeckStateTest`, whose fixture lacked a control `PlayerInfo` reads; fixed,
+  and `ctest -R Crate` then passed 774 of 774. `tools/crate-brand/inventory.py --check`: passed.
+- Evidence: `CrateSkinScreenshots.SmartMix` with two synthetic tracks and the fake-server assistant, offscreen at
+  1920 x 1080, 1366 x 768 and 2304 x 1400, and on a headless weston for the GL waveforms. Seen: the Smart Mix line,
+  the phrase rule, "Cached", the span under the overviews, MIX START and ENTRY on the waveforms, the stronger bar
+  lines, and the five lanes of the plan view.
+- Found by the captures and fixed, each with a test seen red: a crash on quit with a track loaded, the line's and
+  rule's texts going blank, the mix marks never showing, and bar lines indistinguishable at the default opacity.
+- At 1920 x 1080 the Smart Mix view is too short for the low EQ and crossfader lanes; they show on a taller screen
+  or with the library maximised.
+- `TEST_GAP`: painting in the beat renderers (needs a GL context and a waveform widget).
+- Not seen: BASS SWAP and EXIT on the waveforms (outside the captured window), and a transition actually running
+  on the engine; for Diego's desktop.
