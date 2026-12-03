@@ -46,7 +46,7 @@
   gain for the muted vocal stem, or limit muting to the full-level window; the agent's call, with
   evidence), then measure again.
 - Decision (2), local refinement on by default, and decision (3), stem actions on by default, come
-  back with the second round.
+  back with the second round: §7.
 
 ## 1. Summary
 
@@ -365,6 +365,110 @@ docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp -v $G2/tools:/repo:ro -v $
   /stem_g2/metrics.py --pairs /g2/pairs-g2.json --runs /g2/renders --output /g2/metrics --jobs 6
 python3 tools/crate-stems/stem_g2/tables.py --g2 $G2 > $G2/tables.md
 ```
+
+## 7. Second round (2026-12-03): the fixes, measured again
+
+Branch `fix/decks-stem-g2-findings`, on this branch's harness. Diego's decisions of 2026-12-03 asked
+for findings 1–3 and the stem actions' gain to be fixed, then measured again.
+
+**The fixes:**
+
+- **Finding 1, a refinement to an earlier option started late:**
+  - Auto DJ places its handover for the refined plan when it mixes earlier;
+  - the refiner leaves out options the director can no longer start on time
+    (`LocalRefiner::Input::earliestStartMs`);
+  - `SmartMixDirector::refine()` refuses a plan that starts less than 1 s (real time) ahead
+    (`kMinRefinementLeadMs`).
+- **Finding 2, the handover lead ignored the deck's rate.** `leadSecondsFor()` subtracted the
+  plan's start, in track seconds, from Auto DJ's fade, in the deck's real seconds (track seconds
+  over its rate). It now converts the plan's start by the outgoing deck's rate, so a deck off its
+  tempo keeps the director's margin. When the evidence of a track arrives, a handover not made
+  yet is placed again.
+- **Finding 3, the false "First sound has been moved!".** The check reads the mix of a stem
+  source's four stems (`cachingreaderworker.cpp`, +21; listed in `CRATE_PATCHES.md`).
+- **Stem actions, the gain.** The agent's call: limit muting to the full-level window. The
+  outgoing vocals now fade just before both decks reach full level (`curves::fullLevelStart()`),
+  where they would collide and where the refiner measures the collision. Staging the outgoing
+  gain up instead would break the plan's peak limit, because Smart Mix only lowers a deck.
+
+**Method:** the same 32 pairs and stems.
+
+- `v3` and `v3-stems` are round 1's runs; nothing in their code path changed.
+- `v3-local`, `v3-local-stems`, `v3-kl` and `v3-local-stems-kl` were rendered again with the
+  fixes, at 4 ms of real time per buffer. 23 runs with a reader dropout or gap were rendered again
+  at 8–20 ms. All 192 runs pass both checks, and one empty run was rendered again.
+- Round 1's renders and metrics are in `renders-round1/` and `metrics-round1/`.
+
+### 7.1 Before and after, finding by finding
+
+| Finding | Measure | Round 1 | Round 2 |
+| --- | --- | --- | --- |
+| 1. Earlier refinement starts late | Refined runs that started late, all local variants | 11 (r01, r02 and r04 by 27–35 s; b01 by 1.4 s) | **0** |
+| 2. Armed window | Median Armed time, keylock pass (`v3-kl` / `v3-local-stems-kl`) | 0 / 0 ms | **1,974 / 1,981 ms** |
+| 2. Armed window | Runs with no Armed time, keylock pass | 21 / 24 of 32 | **8 / 9** |
+| 2. Armed window | Refinements chosen but not played, keylock pass | 10 of 17 | **5 of 17** |
+| 2. Armed window | Refinements played, keylock pass | 7 | **12** |
+| 3. False first-sound warning | Warnings in the render logs | 312 | **0** |
+| Stem actions | Dip, `v3-local-stems` vs `v3-local` (clean): better / same / worse | 1 / 19 / 5 | 1 / 20 / 5 |
+| Stem actions | Dip, `v3-local-stems` vs `v3` (clean) | 1 / 16 / 7 (p 0.07) | 3 / 18 / 6 (p 0.51) |
+| Stem actions | Steepest change, `v3-local-stems` vs `v3` (clean) | 0 / 19 / 5 (p 0.06) | 0 / 20 / 6 (p 0.03) |
+
+At rate 1, the median Armed time stays about 2.0 s, as designed. The refinements still not played
+(3, 5 and 5 runs per local variant) all fall in runs whose director never was Armed: Auto DJ
+handed over inside the director's preparation lead. In two of those pairs (g09, r06) the same
+happens in `v3`, which no fix touches.
+
+- Cause: the harness starts the outgoing deck only 25 s before the earliest start, and in those
+  pairs Auto DJ places its handover after that point has passed.
+- TEST_GAP: whether the re-placement after late evidence leaves the same gap in a set, where the
+  evidence is asked for minutes ahead.
+
+### 7.2 Against the baselines, clean runs, round 2
+
+| Comparison | Pairs | Net on SM5's four: better / same / worse (p) | Voice on voice | Vocal stems overlap | Bass stems overlap | Loudness dip |
+| --- | ---: | --- | --- | --- | --- | --- |
+| Stems playback (`v3-stems` vs `v3`; round 1) | 28 | 0 / 26 / 2 (0.50) | 0 / 26 / 2 | 0 / 28 / 0 | 0 / 28 / 0 | 0 / 28 / 0 |
+| Refinement (`v3-local` vs `v3`) | 26 | 6 / 16 / 4 (0.75) | 7 / 17 / 2 | 9 / 17 / 0 | 3 / 22 / 1 | 7 / 15 / 4 |
+| As shipped (`v3-local-stems` vs `v3`) | 27 | 3 / 16 / 8 (0.23) | 6 / 18 / 3 | 11 / 16 / 0 | 2 / 25 / 0 | 3 / 18 / 6 |
+| Stem actions (`v3-local-stems` vs `v3-local`) | 26 | 2 / 18 / 6 (0.29) | 2 / 20 / 4 | 3 / 23 / 0 | 1 / 24 / 1 | 1 / 20 / 5 |
+| Keylock pass (`v3-local-stems-kl` vs `v3-kl`) | 25 | 9 / 12 / 4 (0.27) | 7 / 18 / 0 (p 0.02) | 10 / 15 / 0 | 2 / 23 / 0 | 2 / 16 / 7 |
+
+Means, clean runs: `v3-local-stems` against `v3-local`.
+
+| Metric | `v3-local-stems` | `v3-local` |
+| --- | ---: | ---: |
+| Vocal stems overlap (ms) | 2 | 303 |
+| Voice on voice, YAMNet (ms) | 542 | 323 |
+| Loudness dip (LU) | 7.34 | 7.12 |
+
+### 7.3 Decisions (2) and (3) again
+
+**2. Local refinement on by default.**
+
+- **Recommendation: yes, without stem actions.**
+- No refinement starts late any more: 0 runs, against 11.
+- Against `v3` it brings:
+  - voice on voice: 7 better, 2 worse;
+  - vocal stems overlap: 9 better, 0 worse;
+  - bass stems overlap: 3 better, 1 worse;
+  - loudness dip: 7 better, 4 worse;
+  - net on SM5's four: 6 / 16 / 4.
+- The edges it leaves alone stay identical.
+- The keylock pass now plays 12 refinements instead of 7.
+
+**3. Stem actions on by default.**
+
+- **Recommendation: no, keep them off.**
+- Muting only from the full-level window did not repair the loudness: against the refinement
+  alone, the dip is still worse on 5 pairs and better on 1, as in round 1.
+- Against `v3`, the steepest change is worse on 6 of 27 (p 0.03).
+- The action removes the collision the stems measure (303 to 2 ms). But YAMNet, which hears the
+  mix as a listener would, measures more voice on voice, not less: 2 better, 4 worse; the mean
+  goes from 323 to 542 ms. The muted vocals leave the outgoing deck's other stems, which YAMNet
+  still hears as voice.
+- Making up the vocals' level needs a boost that the plan's peak limit does not allow.
+- Proposal: keep the code, which is tested and plays only on stem decks, behind the default
+  "off". Revisit it if the server's limits ever leave headroom to restage the outgoing deck.
 
 ## Appendix A: the tables
 
@@ -689,3 +793,325 @@ which the director may have refused (§3.2).
 ### Runs left out of the clean comparisons
 
 b01/v3-local, b01/v3-local-stems, b04/v3, b04/v3-local-stems-kl, b08/v3-local-stems-kl, c03/v3, c03/v3-local, g04/v3-kl, g08/v3-local-stems-kl, g09/v3-kl, g09/v3-local, g09/v3-local-stems, g09/v3-local-stems-kl, g09/v3-stems, r01/v3-local, r01/v3-local-stems, r01/v3-local-stems-kl, r02/v3-local, r02/v3-local-stems, r02/v3-local-stems-kl, r04/v3-local, r04/v3-local-stems, r04/v3-local-stems-kl, r06/v3, r06/v3-local, r06/v3-local-stems, r06/v3-local-stems-kl, r06/v3-stems
+
+## Appendix B: the tables of round 2
+
+Generated the same way from the runs of round 2 (`v3` and `v3-stems` are round 1's).
+
+### Refinement dry run over the surveyed edges
+
+| Refinement | Edges | Scored | Refined | Changes | Start against the server's | Median score gain | Server mode of refined |
+| --- | ---: | ---: | ---: | --- | --- | ---: | --- |
+| without stem actions | 254 | 254 | 91 (36 %) | option 89, 8 bars 2 | 30 earlier / 61 same or later (median 0.00 s) | 0.046 | adaptive 82, beatmatch 9 |
+| with stem actions | 254 | 254 | 106 (42 %) | option 85, mute outgoing vocals 36, 8 bars 1 | 28 earlier / 78 same or later (median 0.00 s) | 0.055 | adaptive 97, beatmatch 9 |
+
+### The runs
+
+| Variant | Runs | Mixed by the director | decks_local | Stem actions played | Late start > 100 ms | Median abs. start offset (ms) |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| v3 | 32 | 32 | 0 | none | 3 | 15.3 |
+| v3-stems | 32 | 32 | 0 | none | 2 | 15.3 |
+| v3-local | 32 | 32 | 13 | none | 5 | 15.3 |
+| v3-local-stems | 32 | 32 | 12 | muteOutgoingVocals 6 | 4 | 15.3 |
+| v3-kl | 32 | 32 | 0 | none | 4 | 10.3 |
+| v3-local-stems-kl | 32 | 32 | 12 | muteOutgoingVocals 7 | 6 | 9.7 |
+
+### Summary against the baselines
+
+| Comparison | Pairs | Net on SM5's four: better / same / worse | p | Voice on voice b/s/w | Vocal stems b/s/w | Bass stems b/s/w | Dip b/s/w |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1. Stems playback alone (v3-stems vs v3) | all (32) | 3 / 27 / 2 | 1.00 | 0 / 30 / 2 | 1 / 31 / 0 | 0 / 32 / 0 | 1 / 29 / 2 |
+| 1. Stems playback alone (v3-stems vs v3) | G4 pairs (10) | 1 / 8 / 1 | 1.00 | 0 / 9 / 1 | 1 / 9 / 0 | 0 / 10 / 0 | 0 / 9 / 1 |
+| 1. Stems playback alone (v3-stems vs v3) | beatmatch family (10) | 1 / 8 / 1 | 1.00 | 0 / 9 / 1 | 0 / 10 / 0 | 0 / 10 / 0 | 1 / 9 / 0 |
+| 1. Stems playback alone (v3-stems vs v3) | refined (6) | 1 / 5 / 0 | 1.00 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 |
+| 1. Stems playback alone (v3-stems vs v3) | control (6) | 0 / 6 / 0 | 1.00 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 5 / 1 |
+| 2. Local refinement without stem actions (v3-local vs v3) | all (32) | 8 / 19 / 5 | 0.58 | 8 / 20 / 4 | 10 / 22 / 0 | 4 / 26 / 2 | 7 / 17 / 8 |
+| 2. Local refinement without stem actions (v3-local vs v3) | G4 pairs (10) | 4 / 5 / 1 | 0.38 | 2 / 8 / 0 | 3 / 7 / 0 | 1 / 7 / 2 | 2 / 6 / 2 |
+| 2. Local refinement without stem actions (v3-local vs v3) | beatmatch family (10) | 3 / 5 / 2 | 1.00 | 4 / 4 / 2 | 3 / 7 / 0 | 0 / 10 / 0 | 2 / 5 / 3 |
+| 2. Local refinement without stem actions (v3-local vs v3) | refined (6) | 1 / 4 / 1 | 1.00 | 2 / 3 / 1 | 4 / 2 / 0 | 2 / 4 / 0 | 3 / 2 / 1 |
+| 2. Local refinement without stem actions (v3-local vs v3) | control (6) | 0 / 5 / 1 | 1.00 | 0 / 5 / 1 | 0 / 6 / 0 | 1 / 5 / 0 | 0 / 4 / 2 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | all (32) | 6 / 16 / 10 | 0.45 | 6 / 21 / 5 | 12 / 20 / 0 | 2 / 30 / 0 | 4 / 20 / 8 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | G4 pairs (10) | 2 / 5 / 3 | 1.00 | 1 / 7 / 2 | 3 / 7 / 0 | 0 / 10 / 0 | 1 / 7 / 2 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | beatmatch family (10) | 3 / 4 / 3 | 1.00 | 4 / 4 / 2 | 4 / 6 / 0 | 0 / 10 / 0 | 2 / 5 / 3 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | refined (6) | 1 / 2 / 3 | 0.62 | 1 / 5 / 0 | 5 / 1 / 0 | 2 / 4 / 0 | 1 / 3 / 2 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | control (6) | 0 / 5 / 1 | 1.00 | 0 / 5 / 1 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 5 / 1 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | all (32) | 5 / 19 / 8 | 0.58 | 3 / 24 / 5 | 3 / 29 / 0 | 2 / 28 / 2 | 4 / 23 / 5 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | G4 pairs (10) | 1 / 6 / 3 | 0.62 | 0 / 7 / 3 | 0 / 10 / 0 | 2 / 7 / 1 | 2 / 6 / 2 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | beatmatch family (10) | 2 / 6 / 2 | 1.00 | 1 / 9 / 0 | 1 / 9 / 0 | 0 / 10 / 0 | 1 / 8 / 1 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | refined (6) | 1 / 3 / 2 | 1.00 | 1 / 4 / 1 | 2 / 4 / 0 | 0 / 6 / 0 | 0 / 4 / 2 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | control (6) | 1 / 4 / 1 | 1.00 | 1 / 4 / 1 | 0 / 6 / 0 | 0 / 5 / 1 | 1 / 5 / 0 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | all (32) | 10 / 17 / 5 | 0.30 | 9 / 22 / 1 | 10 / 21 / 1 | 3 / 28 / 1 | 2 / 20 / 10 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | G4 pairs (10) | 2 / 7 / 1 | 1.00 | 2 / 8 / 0 | 2 / 8 / 0 | 1 / 8 / 1 | 0 / 7 / 3 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | beatmatch family (10) | 5 / 3 / 2 | 0.45 | 5 / 5 / 0 | 3 / 7 / 0 | 0 / 10 / 0 | 1 / 6 / 3 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | refined (6) | 2 / 2 / 2 | 1.00 | 2 / 4 / 0 | 5 / 1 / 0 | 2 / 4 / 0 | 1 / 2 / 3 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | control (6) | 1 / 5 / 0 | 1.00 | 0 / 5 / 1 | 0 / 5 / 1 | 0 / 6 / 0 | 0 / 5 / 1 |
+
+### v3-local-stems against v3, every metric
+
+| Metric | v3-local-stems mean | v3 mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,391 | 2,810 | 7 / 18 / 7 | 1.00 |
+| Phase error, median (ms) | 94.69 | 90.62 | 4 / 22 / 6 | 0.75 |
+| Beats within 25 ms | 0.34 | 0.34 | 5 / 25 / 2 | 0.45 |
+| Mix beat interval CV | 0.07 | 0.07 | 3 / 29 / 0 | 0.25 |
+| Voice on voice, YAMNet (ms) | 542 | 932 | 6 / 21 / 5 | 1.00 |
+| Bass on bass (ms) | 737 | 1,057 | 6 / 25 / 1 | 0.12 |
+| Vocal stems overlap (ms) | 1.56 | 1,873 | 12 / 20 / 0 | 0.00 |
+| Bass stems overlap (ms) | 743 | 893 | 2 / 30 / 0 | 0.50 |
+| Loudness step, abs (LU) | 2.83 | 2.71 | 4 / 24 / 4 | 1.00 |
+| Loudness bump (LU) | 1.08 | 1.07 | 3 / 27 / 2 | 1.00 |
+| Loudness dip (LU) | 6.89 | 6.40 | 4 / 20 / 8 | 0.39 |
+| Steepest change (LU/s) | 2.34 | 2.05 | 1 / 25 / 6 | 0.12 |
+
+### v3-local against v3, every metric
+
+| Metric | v3-local mean | v3 mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,324 | 2,810 | 4 / 26 / 2 | 0.69 |
+| Phase error, median (ms) | 90.31 | 90.62 | 4 / 24 / 4 | 1.00 |
+| Beats within 25 ms | 0.36 | 0.34 | 6 / 26 / 0 | 0.03 |
+| Mix beat interval CV | 0.06 | 0.07 | 5 / 24 / 3 | 0.73 |
+| Voice on voice, YAMNet (ms) | 326 | 932 | 8 / 20 / 4 | 0.39 |
+| Bass on bass (ms) | 941 | 1,057 | 3 / 28 / 1 | 0.62 |
+| Vocal stems overlap (ms) | 237 | 1,873 | 10 / 22 / 0 | 0.00 |
+| Bass stems overlap (ms) | 760 | 893 | 4 / 26 / 2 | 0.69 |
+| Loudness step, abs (LU) | 2.57 | 2.71 | 6 / 20 / 6 | 1.00 |
+| Loudness bump (LU) | 0.87 | 1.07 | 7 / 23 / 2 | 0.18 |
+| Loudness dip (LU) | 6.92 | 6.40 | 7 / 17 / 8 | 1.00 |
+| Steepest change (LU/s) | 2.28 | 2.05 | 3 / 22 / 7 | 0.34 |
+
+### v3-stems against v3, every metric
+
+| Metric | v3-stems mean | v3 mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,822 | 2,810 | 4 / 26 / 2 | 0.69 |
+| Phase error, median (ms) | 90.31 | 90.62 | 4 / 24 / 4 | 1.00 |
+| Beats within 25 ms | 0.34 | 0.34 | 4 / 26 / 2 | 0.69 |
+| Mix beat interval CV | 0.07 | 0.07 | 0 / 32 / 0 | 1.00 |
+| Voice on voice, YAMNet (ms) | 972 | 932 | 0 / 30 / 2 | 0.50 |
+| Bass on bass (ms) | 1,056 | 1,057 | 0 / 32 / 0 | 1.00 |
+| Vocal stems overlap (ms) | 1,738 | 1,873 | 1 / 31 / 0 | 1.00 |
+| Bass stems overlap (ms) | 896 | 893 | 0 / 32 / 0 | 1.00 |
+| Loudness step, abs (LU) | 2.23 | 2.71 | 3 / 29 / 0 | 0.25 |
+| Loudness bump (LU) | 1.12 | 1.07 | 1 / 29 / 2 | 1.00 |
+| Loudness dip (LU) | 6.67 | 6.40 | 1 / 29 / 2 | 1.00 |
+| Steepest change (LU/s) | 1.98 | 2.05 | 2 / 30 / 0 | 0.50 |
+
+### v3-local-stems against v3-local, every metric
+
+| Metric | v3-local-stems mean | v3-local mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,391 | 2,324 | 5 / 21 / 6 | 1.00 |
+| Phase error, median (ms) | 94.69 | 90.31 | 3 / 24 / 5 | 0.73 |
+| Beats within 25 ms | 0.34 | 0.36 | 1 / 26 / 5 | 0.22 |
+| Mix beat interval CV | 0.07 | 0.06 | 4 / 25 / 3 | 1.00 |
+| Voice on voice, YAMNet (ms) | 542 | 326 | 3 / 24 / 5 | 0.73 |
+| Bass on bass (ms) | 737 | 941 | 3 / 28 / 1 | 0.62 |
+| Vocal stems overlap (ms) | 1.56 | 237 | 3 / 29 / 0 | 0.25 |
+| Bass stems overlap (ms) | 743 | 760 | 2 / 28 / 2 | 1.00 |
+| Loudness step, abs (LU) | 2.83 | 2.57 | 2 / 28 / 2 | 1.00 |
+| Loudness bump (LU) | 1.08 | 0.87 | 0 / 28 / 4 | 0.12 |
+| Loudness dip (LU) | 6.89 | 6.92 | 4 / 23 / 5 | 1.00 |
+| Steepest change (LU/s) | 2.34 | 2.28 | 2 / 28 / 2 | 1.00 |
+
+### Keylock pass, every metric
+
+| Metric | v3-local-stems-kl mean | v3-kl mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,313 | 2,999 | 10 / 19 / 3 | 0.09 |
+| Phase error, median (ms) | 84.38 | 93.75 | 8 / 19 / 5 | 0.58 |
+| Beats within 25 ms | 0.32 | 0.29 | 6 / 21 / 5 | 1.00 |
+| Mix beat interval CV | 0.08 | 0.07 | 3 / 23 / 6 | 0.51 |
+| Voice on voice, YAMNet (ms) | 518 | 1,018 | 9 / 22 / 1 | 0.02 |
+| Bass on bass (ms) | 768 | 1,026 | 5 / 27 / 0 | 0.06 |
+| Vocal stems overlap (ms) | 101 | 1,693 | 10 / 21 / 1 | 0.01 |
+| Bass stems overlap (ms) | 670 | 870 | 3 / 28 / 1 | 0.62 |
+| Loudness step, abs (LU) | 2.47 | 2.42 | 3 / 26 / 3 | 1.00 |
+| Loudness bump (LU) | 0.97 | 1.11 | 4 / 28 / 0 | 0.12 |
+| Loudness dip (LU) | 7.24 | 6.67 | 2 / 20 / 10 | 0.04 |
+| Steepest change (LU/s) | 2.36 | 2.08 | 1 / 26 / 5 | 0.22 |
+
+### Transparency of stems playback (v3-stems against v3)
+
+| Pair | Aligned | Seconds compared | Difference peak / RMS (dBFS) | Deck RMS (dBFS) |
+| --- | --- | ---: | ---: | ---: |
+| g01 | yes | 11.9 | exact | -9.70 |
+| g02 | yes | 11.9 | exact | -12.30 |
+| g03 | yes | 11.9 | exact | -9.20 |
+| g04 | yes | 11.9 | exact | -10.30 |
+| g05 | yes | 11.9 | exact | -21.40 |
+| g06 | yes | 11.9 | exact | -9.90 |
+| g07 | yes | 11.9 | exact | -14.90 |
+| g08 | yes | 11.9 | exact | -15.70 |
+| g09 | no | 11.9 | 6.00 / -6.50 | -10.50 |
+| g10 | yes | 12.0 | exact | -15.70 |
+| b01 | yes | 11.9 | exact | -9.60 |
+| b02 | yes | 11.9 | exact | -18.30 |
+| b03 | yes | 11.9 | exact | -9.50 |
+| b04 | yes | 11.9 | exact | -10.30 |
+| b05 | yes | 11.9 | exact | -8.30 |
+| b06 | yes | 11.9 | exact | -11.70 |
+| b07 | yes | 11.9 | exact | -17.20 |
+| b08 | yes | 11.9 | exact | -9.40 |
+| b09 | yes | 11.9 | -135 / -143 | -10.40 |
+| b10 | yes | 11.9 | -132 / -142 | -12.40 |
+| r01 | yes | 11.9 | -135 / -143 | -10.80 |
+| r02 | yes | 11.9 | -135 / -143 | -12.70 |
+| r03 | yes | 11.9 | exact | -10.50 |
+| r04 | yes | 11.9 | -130 / -144 | -7.80 |
+| r05 | yes | 11.9 | exact | -12.80 |
+| r06 | yes | 19.9 | exact | -8.50 |
+| c01 | yes | 12.0 | exact | -14.60 |
+| c02 | yes | 11.9 | exact | -9.50 |
+| c03 | yes | 11.9 | exact | -9.70 |
+| c04 | yes | 11.9 | exact | -14.90 |
+| c05 | yes | 11.9 | exact | -18.30 |
+| c06 | yes | 11.9 | exact | -18.30 |
+
+### Transient sharpness
+
+| Variant | Pairs | Outgoing flux p95/median, mean | Incoming flux p95/median, mean |
+| --- | ---: | ---: | ---: |
+| v3 | 32 | 2.877 | 3.405 |
+| v3-stems | 32 | 2.912 | 3.388 |
+| v3-kl | 32 | 2.960 | 3.432 |
+| v3-local-stems-kl | 32 | 3.304 | 3.477 |
+
+### Per pair
+
+| Pair | Edge | Server plan | Refined (with stems) | Voice on voice v3 / local / local+stems (ms) | Vocal stems v3 / local+stems (ms) | Dip v3 / local+stems (LU) |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| g01 | `02d7186a` → `e74114e7` | beatmatch 10.0 s | kept | 0 / 0 / 780 | 0 / 0 | 11.05 / 11.05 |
+| g02 | `21de1c12` → `2205b4d1` | beatmatch 10.0 s | kept | 160 / 160 / 0 | 0 / 0 | 5.70 / 5.70 |
+| g03 | `28a006aa` → `6fb180bc` | beatmatch 32.0 s | mute outgoing vocals | 0 / 0 / 0 | 1270 / 0 | 11.00 / 10.95 |
+| g04 | `cb064389` → `60852b5f` | adaptive 10.0 s | option 8, mute outgoing vocals | 0 / 0 / 0 | 0 / 0 | 5.10 / 4.05 |
+| g05 | `b73a62c3` → `cfc6eaa1` | adaptive 10.0 s | kept | 0 / 0 / 0 | 0 / 0 | 6.00 / 6.00 |
+| g06 | `0bf3fae8` → `63c6046b` | adaptive 10.0 s | option 2 | 0 / 0 / 0 | 0 / 0 | 5.70 / 5.70 |
+| g07 | `0dc51e28` → `ae384fc9` | adaptive 10.0 s | mute outgoing vocals | 2690 / 0 / 1440 | 2550 / 0 | 5.50 / 7.50 |
+| g08 | `19cab1c3` → `48443345` | adaptive 10.0 s | kept | 960 / 0 / 2080 | 0 / 0 | 1.30 / 1.35 |
+| g09 | `07edd51e` → `c7709c78` | beatmatch 14.4 s | option 3 | 0 / 0 / 0 | 4330 / 0 | 3.95 / 9.05 |
+| g10 | `6a8952f2` → `da40c60b` | adaptive 10.0 s | kept | 640 / 640 / 640 | 0 / 0 | 4.70 / 4.70 |
+| b01 | `02d7186a` → `d831ae05` | beatmatch 22.6 s | option 5 | 480 / 1440 / 1920 | 0 / 0 | 13.25 / 11.80 |
+| b02 | `0fd0e8a9` → `6fb180bc` | beatmatch 15.9 s | kept | 0 / 0 / 0 | 0 / 0 | 10.40 / 10.35 |
+| b03 | `075ac4dd` → `d05246ab` | beatmatch 10.0 s | kept | 0 / 0 / 0 | 0 / 0 | 8.80 / 9.05 |
+| b04 | `0ae38072` → `fdc3efc6` | beatmatch 10.0 s | kept | 0 / 1250 / 1250 | 0 / 0 | 6.20 / 6.00 |
+| b05 | `2c99a0f9` → `0dc51e28` | beatmatch 10.0 s | option 2 | 1730 / 770 / 0 | 0 / 0 | 9.90 / 9.90 |
+| b06 | `3869b0a7` → `d53b362c` | beatmatch 10.0 s | kept | 0 / 0 / 0 | 0 / 0 | 12.85 / 12.80 |
+| b07 | `5ed10834` → `2dbb326e` | beatmatch 10.0 s | option 2 | 2560 / 0 / 0 | 2550 / 0 | 3.75 / 4.45 |
+| b08 | `67417dec` → `c2ea25d7` | beatmatch 29.5 s | option 2 | 9600 / 0 / 0 | 15190 / 0 | 9.70 / 18.95 |
+| b09 | `7f84568b` → `b4533240` | beatmatch 22.1 s | 8 bars | 4320 / 1440 / 1440 | 510 / 0 | 6.40 / 4.50 |
+| b10 | `9f93fb20` → `ef590241` | beatmatch 30.7 s | mute outgoing vocals | 480 / 0 / 0 | 16870 / 0 | 7.40 / 9.00 |
+| r01 | `1c30416b` → `63c6046b` | adaptive 10.0 s | option 6, mute outgoing vocals | 2570 / 3170 / 2560 | 3340 / 0 | 3.80 / 6.05 |
+| r02 | `a7c70165` → `cb985724` | adaptive 10.0 s | option 5 | 780 / 0 / 0 | 3350 / 0 | 1.90 / -3.80 |
+| r03 | `b5ef177b` → `d831ae05` | adaptive 10.0 s | option 3 | 0 / 0 / 0 | 3340 / 0 | 10.20 / 10.30 |
+| r04 | `6197b0a3` → `2c7acbee` | adaptive 10.0 s | option 3, mute outgoing vocals | 480 / 0 / 0 | 3260 / 0 | 5.90 / 5.80 |
+| r05 | `cff4db36` → `0fd0e8a9` | adaptive 10.0 s | mute outgoing vocals | 1440 / 0 / 1440 | 3330 / 0 | 5.90 / 6.80 |
+| r06 | `d3fedaa7` → `0bf3fae8` | adaptive 10.0 s | mute outgoing vocals | 0 / 0 / 0 | 0 / 0 | 6.40 / 6.40 |
+| c01 | `73681f01` → `075ac4dd` | adaptive 10.0 s | kept | 0 / 0 / 0 | 50 / 50 | 3.75 / 3.70 |
+| c02 | `075ac4dd` → `478ba8e2` | adaptive 10.0 s | kept | 480 / 480 / 480 | 0 / 0 | 6.30 / 6.30 |
+| c03 | `0ae38072` → `33f5b832` | adaptive 10.0 s | kept | 460 / 450 / 3330 | 0 / 0 | -1.10 / 2.90 |
+| c04 | `0dc51e28` → `bc5904ff` | adaptive 10.0 s | kept | 0 / 0 / 0 | 0 / 0 | 5.20 / 5.20 |
+| c05 | `0fd0e8a9` → `02d7186a` | adaptive 10.0 s | kept | 0 / 640 / 0 | 0 / 0 | 3.85 / 3.85 |
+| c06 | `0fd0e8a9` → `27a870ac` | adaptive 10.0 s | kept | 0 / 0 / 0 | 0 / 0 | 4.10 / 4.10 |
+
+### Summary against the baselines, clean runs only
+
+| Comparison | Pairs | Net on SM5's four: better / same / worse | p | Voice on voice b/s/w | Vocal stems b/s/w | Bass stems b/s/w | Dip b/s/w |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1. Stems playback alone (v3-stems vs v3) | all (28) | 0 / 26 / 2 | 0.50 | 0 / 26 / 2 | 0 / 28 / 0 | 0 / 28 / 0 | 0 / 28 / 0 |
+| 1. Stems playback alone (v3-stems vs v3) | G4 pairs (9) | 0 / 8 / 1 | 1.00 | 0 / 8 / 1 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 |
+| 1. Stems playback alone (v3-stems vs v3) | beatmatch family (9) | 0 / 8 / 1 | 1.00 | 0 / 8 / 1 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 |
+| 1. Stems playback alone (v3-stems vs v3) | refined (5) | 0 / 5 / 0 | 1.00 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 |
+| 1. Stems playback alone (v3-stems vs v3) | control (5) | 0 / 5 / 0 | 1.00 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 |
+| 2. Local refinement without stem actions (v3-local vs v3) | all (26) | 6 / 16 / 4 | 0.75 | 7 / 17 / 2 | 9 / 17 / 0 | 3 / 22 / 1 | 7 / 15 / 4 |
+| 2. Local refinement without stem actions (v3-local vs v3) | G4 pairs (8) | 2 / 5 / 1 | 1.00 | 1 / 7 / 0 | 2 / 6 / 0 | 1 / 6 / 1 | 2 / 6 / 0 |
+| 2. Local refinement without stem actions (v3-local vs v3) | beatmatch family (9) | 3 / 4 / 2 | 1.00 | 4 / 4 / 1 | 3 / 6 / 0 | 0 / 9 / 0 | 2 / 4 / 3 |
+| 2. Local refinement without stem actions (v3-local vs v3) | refined (5) | 1 / 3 / 1 | 1.00 | 2 / 2 / 1 | 4 / 1 / 0 | 2 / 3 / 0 | 3 / 1 / 1 |
+| 2. Local refinement without stem actions (v3-local vs v3) | control (4) | 0 / 4 / 0 | 1.00 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | all (27) | 3 / 16 / 8 | 0.23 | 6 / 18 / 3 | 11 / 16 / 0 | 2 / 25 / 0 | 3 / 18 / 6 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | G4 pairs (8) | 0 / 5 / 3 | 0.25 | 1 / 5 / 2 | 2 / 6 / 0 | 0 / 8 / 0 | 0 / 7 / 1 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | beatmatch family (9) | 3 / 4 / 2 | 1.00 | 4 / 4 / 1 | 4 / 5 / 0 | 0 / 9 / 0 | 2 / 4 / 3 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | refined (5) | 0 / 2 / 3 | 0.25 | 1 / 4 / 0 | 5 / 0 / 0 | 2 / 3 / 0 | 1 / 2 / 2 |
+| 3. Stems and local refinement (as shipped) (v3-local-stems vs v3) | control (5) | 0 / 5 / 0 | 1.00 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | all (26) | 2 / 18 / 6 | 0.29 | 2 / 20 / 4 | 3 / 23 / 0 | 1 / 24 / 1 | 1 / 20 / 5 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | G4 pairs (7) | 0 / 5 / 2 | 0.50 | 0 / 5 / 2 | 0 / 7 / 0 | 1 / 5 / 1 | 0 / 5 / 2 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | beatmatch family (9) | 2 / 6 / 1 | 1.00 | 1 / 8 / 0 | 1 / 8 / 0 | 0 / 9 / 0 | 1 / 7 / 1 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | refined (5) | 0 / 3 / 2 | 0.50 | 1 / 3 / 1 | 2 / 3 / 0 | 0 / 5 / 0 | 0 / 3 / 2 |
+| 4. Stem actions (on top of the refinement) (v3-local-stems vs v3-local) | control (5) | 0 / 4 / 1 | 1.00 | 0 / 4 / 1 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | all (25) | 9 / 12 / 4 | 0.27 | 7 / 18 / 0 | 10 / 15 / 0 | 2 / 23 / 0 | 2 / 16 / 7 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | G4 pairs (7) | 1 / 6 / 0 | 1.00 | 1 / 6 / 0 | 2 / 5 / 0 | 0 / 7 / 0 | 0 / 6 / 1 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | beatmatch family (9) | 5 / 2 / 2 | 0.45 | 4 / 5 / 0 | 3 / 6 / 0 | 0 / 9 / 0 | 1 / 5 / 3 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | refined (5) | 2 / 1 / 2 | 1.00 | 2 / 3 / 0 | 5 / 0 / 0 | 2 / 3 / 0 | 1 / 1 / 3 |
+| 5. Keylock pass: stems and refinement (v3-local-stems-kl vs v3-kl) | control (4) | 1 / 3 / 0 | 1.00 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 |
+
+### v3-local-stems against v3, every metric, clean runs
+
+| Metric | v3-local-stems mean | v3 mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,401 | 2,836 | 4 / 17 / 6 | 0.75 |
+| Phase error, median (ms) | 93.33 | 90.37 | 3 / 20 / 4 | 1.00 |
+| Beats within 25 ms | 0.34 | 0.34 | 3 / 22 / 2 | 1.00 |
+| Mix beat interval CV | 0.07 | 0.08 | 3 / 24 / 0 | 0.25 |
+| Voice on voice, YAMNet (ms) | 473 | 1,088 | 6 / 18 / 3 | 0.51 |
+| Bass on bass (ms) | 600 | 899 | 4 / 22 / 1 | 0.38 |
+| Vocal stems overlap (ms) | 1.85 | 2,060 | 11 / 16 / 0 | 0.00 |
+| Bass stems overlap (ms) | 601 | 784 | 2 / 25 / 0 | 0.50 |
+| Loudness step, abs (LU) | 2.97 | 2.42 | 2 / 21 / 4 | 0.69 |
+| Loudness bump (LU) | 1.06 | 1.18 | 3 / 24 / 0 | 0.25 |
+| Loudness dip (LU) | 7.11 | 6.83 | 3 / 18 / 6 | 0.51 |
+| Steepest change (LU/s) | 2.40 | 2.03 | 0 / 21 / 6 | 0.03 |
+
+### v3-stems against v3, every metric, clean runs
+
+| Metric | v3-stems mean | v3 mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,927 | 2,852 | 1 / 25 / 2 | 1.00 |
+| Phase error, median (ms) | 89.29 | 90.00 | 3 / 23 / 2 | 1.00 |
+| Beats within 25 ms | 0.34 | 0.34 | 2 / 25 / 1 | 1.00 |
+| Mix beat interval CV | 0.07 | 0.07 | 0 / 28 / 0 | 1.00 |
+| Voice on voice, YAMNet (ms) | 1,094 | 1,049 | 0 / 26 / 2 | 0.50 |
+| Bass on bass (ms) | 976 | 975 | 0 / 28 / 0 | 1.00 |
+| Vocal stems overlap (ms) | 1,986 | 1,986 | 0 / 28 / 0 | 1.00 |
+| Bass stems overlap (ms) | 874 | 875 | 0 / 28 / 0 | 1.00 |
+| Loudness step, abs (LU) | 2.36 | 2.36 | 0 / 28 / 0 | 1.00 |
+| Loudness bump (LU) | 1.16 | 1.17 | 0 / 28 / 0 | 1.00 |
+| Loudness dip (LU) | 6.77 | 6.76 | 0 / 28 / 0 | 1.00 |
+| Steepest change (LU/s) | 2.01 | 2.00 | 0 / 28 / 0 | 1.00 |
+
+### v3-local-stems against v3-local, every metric, clean runs
+
+| Metric | v3-local-stems mean | v3-local mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,371 | 2,288 | 3 / 19 / 4 | 1.00 |
+| Phase error, median (ms) | 91.15 | 89.62 | 2 / 20 / 4 | 0.69 |
+| Beats within 25 ms | 0.36 | 0.37 | 1 / 22 / 3 | 0.62 |
+| Mix beat interval CV | 0.07 | 0.07 | 3 / 21 / 2 | 1.00 |
+| Voice on voice, YAMNet (ms) | 540 | 329 | 2 / 20 / 4 | 0.69 |
+| Bass on bass (ms) | 614 | 831 | 2 / 24 / 0 | 0.50 |
+| Vocal stems overlap (ms) | 1.92 | 292 | 3 / 23 / 0 | 0.25 |
+| Bass stems overlap (ms) | 537 | 537 | 1 / 24 / 1 | 1.00 |
+| Loudness step, abs (LU) | 2.65 | 2.76 | 2 / 24 / 0 | 0.50 |
+| Loudness bump (LU) | 0.98 | 0.84 | 0 / 24 / 2 | 0.50 |
+| Loudness dip (LU) | 7.30 | 7.09 | 1 / 20 / 5 | 0.22 |
+| Steepest change (LU/s) | 2.38 | 2.37 | 2 / 23 / 1 | 1.00 |
+
+### Keylock pass, every metric, clean runs
+
+| Metric | v3-local-stems-kl mean | v3-kl mean | better / same / worse | p |
+| --- | ---: | ---: | ---: | ---: |
+| Beat clash (ms) | 2,338 | 3,159 | 7 / 17 / 1 | 0.07 |
+| Phase error, median (ms) | 82.00 | 86.40 | 6 / 15 / 4 | 0.75 |
+| Beats within 25 ms | 0.34 | 0.29 | 5 / 18 / 2 | 0.45 |
+| Mix beat interval CV | 0.09 | 0.07 | 2 / 19 / 4 | 0.69 |
+| Voice on voice, YAMNet (ms) | 460 | 1,153 | 7 / 18 / 0 | 0.02 |
+| Bass on bass (ms) | 687 | 938 | 4 / 21 / 0 | 0.12 |
+| Vocal stems overlap (ms) | 19.60 | 2,166 | 10 / 15 / 0 | 0.00 |
+| Bass stems overlap (ms) | 632 | 820 | 2 / 23 / 0 | 0.50 |
+| Loudness step, abs (LU) | 2.59 | 2.13 | 2 / 21 / 2 | 1.00 |
+| Loudness bump (LU) | 1.06 | 1.17 | 2 / 23 / 0 | 0.50 |
+| Loudness dip (LU) | 7.53 | 7.11 | 2 / 16 / 7 | 0.18 |
+| Steepest change (LU/s) | 2.46 | 2.08 | 0 / 21 / 4 | 0.12 |
+
+### Runs left out of the clean comparisons
+
+b04/v3, b04/v3-kl, b04/v3-local, b04/v3-local-stems, b04/v3-local-stems-kl, c01/v3-local-stems-kl, c03/v3, c03/v3-local-stems-kl, c05/v3-local, g04/v3-kl, g04/v3-local-stems, g08/v3-local, g08/v3-local-stems-kl, g09/v3-kl, g09/v3-local, g09/v3-local-stems, g09/v3-local-stems-kl, g09/v3-stems, r06/v3, r06/v3-kl, r06/v3-local, r06/v3-local-stems, r06/v3-local-stems-kl, r06/v3-stems
