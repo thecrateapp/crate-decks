@@ -54,6 +54,11 @@ class LockingWriter : public QThread {
         wait();
     }
 
+    /// The transactions committed so far
+    int commits() const {
+        return m_commits.load();
+    }
+
   protected:
     void run() override {
         {
@@ -72,6 +77,7 @@ class LockingWriter : public QThread {
                 }
                 QThread::msleep(m_lockMs);
                 ASSERT_TRUE(query.exec(QStringLiteral("COMMIT")));
+                ++m_commits;
                 QThread::msleep(m_gapMs);
             }
             query.finish();
@@ -81,6 +87,7 @@ class LockingWriter : public QThread {
 
   private:
     const QString m_filePath;
+    std::atomic<int> m_commits{0};
     const int m_lockMs;
     const int m_gapMs;
     QSemaphore m_locked;
@@ -237,20 +244,28 @@ TEST_F(CrateDbWriteLockTest, WritesGetTheLockSoonAfterItIsFree) {
     LockingWriter writer(m_filePath, 30, 2);
     writer.start();
     writer.waitForLock();
+    int longestWaitInTransactions = 0;
     qint64 longestMs = 0;
     for (int i = 0; i < 10; ++i) {
+        const int commitsBefore = writer.commits();
         QElapsedTimer timer;
         timer.start();
         QSqlQuery query(database());
         EXPECT_TRUE(query.exec(QStringLiteral("INSERT INTO t (v) VALUES (3)")))
                 << query.lastError().text().toStdString();
         longestMs = std::max(longestMs, timer.elapsed());
+        longestWaitInTransactions =
+                std::max(longestWaitInTransactions, writer.commits() - commitsBefore);
         QThread::msleep(7);
     }
     writer.stop();
-    // One transaction of the other connection, and slack for a loaded CI
-    // runner; the scanner fix targets a worst wait under 250 ms
-    EXPECT_LT(longestMs, 250);
+    // Measured in the other connection's transactions, not in milliseconds,
+    // so that a loaded CI runner cannot fail it: the write takes the lock
+    // within a few of them (the scanner fix targets a worst wait under
+    // 250 ms, about 8 transactions of 30 ms). The time limit only catches a
+    // write that never gets the lock.
+    EXPECT_LE(longestWaitInTransactions, 8);
+    EXPECT_LT(longestMs, 10000);
 }
 
 } // namespace

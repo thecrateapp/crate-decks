@@ -128,8 +128,16 @@ class SidecarDeckTest : public BaseSignalPathTest {
     }
 
     /// Plays deck 1 from its start and returns the main mix of `buffers`
-    /// buffers, about as fast as real time.
+    /// buffers, about as fast as real time. It plays them once unrecorded
+    /// first: the reader keeps those chunks, so that the recorded pass cannot
+    /// run past what is read, and play silence, on a slow runner.
     std::vector<float> renderDeck1FromStart(int buffers) {
+        playDeck1FromStart(buffers);
+        QTest::qSleep(100);
+        return playDeck1FromStart(buffers);
+    }
+
+    std::vector<float> playDeck1FromStart(int buffers) {
         m_pChannel1->getEngineBuffer()->queueNewPlaypos(
                 mixxx::audio::FramePos(0), EngineBuffer::SEEK_STANDARD);
         ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("play")), 1.0);
@@ -143,6 +151,8 @@ class SidecarDeckTest : public BaseSignalPathTest {
             rendered.insert(rendered.end(), buffer.begin(), buffer.end());
         }
         ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("play")), 0.0);
+        // The stop takes effect, so that the next play starts clean
+        ProcessBuffer();
         return rendered;
     }
 
