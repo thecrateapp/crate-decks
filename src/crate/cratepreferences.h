@@ -86,6 +86,17 @@ class CratePreferences : public QObject {
     bool smartMixKeylock() const;
     void setSmartMixKeylock(bool enabled);
 
+    /// Whether the local refinement may add stem actions (mute the outgoing
+    /// vocals, drums-only entry, bass on the stems) on decks that play
+    /// stems. Off by default (STEM-G2, Diego, 2026-12-03): muting the vocals
+    /// deepens the loudness dip. It has no switch in the interface.
+    bool smartMixStemActions() const;
+    void setSmartMixStemActions(bool enabled);
+
+    /// Whether a deck that loaded `stemCount` stems takes stem actions: it
+    /// plays all of them and smartMixStemActions() is on.
+    bool deckTakesStemActions(int stemCount) const;
+
     /// The transition length the Smart Mix assistant prefers, in seconds:
     /// its plans' `preferredDurationMs`. 8 s by default (the planner
     /// context's), from 1 s, the planner's shortest transition, to 12 s, the

@@ -916,11 +916,12 @@ void CrateServerFeature::startLoading() {
         }
     };
     // A deck plays its track's stems once it loaded the track's sidecar
-    // (ST6.PR1): only then may the local refinement add stem actions, which
+    // (ST6.PR1): only then, and only if the preference asks for them (off by
+    // default, STEM-G2), may the local refinement add stem actions, which
     // the director plays (ST6.PR2)
-    const auto deckPlaysStems = [](const QString& group) {
-        return ControlObject::get(ConfigKey(group, QStringLiteral("stem_count"))) >=
-                mixxx::kMaxSupportedStems;
+    const auto deckPlaysStems = [pPreferences](const QString& group) {
+        return pPreferences->deckTakesStemActions(static_cast<int>(
+                ControlObject::get(ConfigKey(group, QStringLiteral("stem_count")))));
     };
     // Both play the decks: without their tracks there is no Smart Mix
     if (PlayerInfo* const pPlayerInfo = m_dependencies.pPlayerInfo) {
