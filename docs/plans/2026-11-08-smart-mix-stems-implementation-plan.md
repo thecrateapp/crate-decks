@@ -573,4 +573,6 @@ TEST_GAP: whether the refinement sounds better is STEM-G2's question, on rendere
 
 **Decided (Diego, 2026-12-03):** stems playback on by default for tracks with a valid sidecar, length changes kept, and keylock with stems. The report's findings 1–3 are to be fixed, and the stem actions' gain compensation too; local refinement and stem actions on by default are decided again on a second round of the same measurement.
 
-**Second round (2026-12-03), not decided:** findings 1–3 fixed and measured again (report §7). No refinement starts late, the keylock pass keeps a 2 s Armed window, and no false first-sound warning remains. It recommends local refinement on by default without stem actions, and stem actions kept off: muting the vocals only from full level did not repair the loudness dip.
+**Decided (Diego, 2026-12-03), gate STEM-G2 closed:** local refinement on by default without stem actions; stem actions off by default in the first release (config preference `SmartMixStemActions`, no switch; the report's "off by default" was not yet true in code and is made so here). Stem actions stay tested for when muting no longer deepens the dip.
+
+**Second round (2026-12-03), measured:** findings 1–3 fixed and measured again (report §7). No refinement starts late, the keylock pass keeps a 2 s Armed window, and no false first-sound warning remains. It recommends local refinement on by default without stem actions, and stem actions kept off: muting the vocals only from full level did not repair the loudness dip.

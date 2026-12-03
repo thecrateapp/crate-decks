@@ -4,7 +4,8 @@ Decks is desktop DJ software that uses your [Crate](https://cratemusic.app) serv
 This is its first release.
 
 Browse and search your Crate library next to your local music, load any Crate track into a deck with Crate's cues, get compatible tracks, Radio and Music Paths from Crate's recommendations, and let Smart Mix plan the transitions that Decks plays in Auto DJ or as guidance while you mix. What you play, like, rate and correct goes back to Crate.
-It is a beta: stems do not play in the decks yet (and separating them needs a build with ONNX Runtime, which these packages do not include), the packages are not signed with a paid certificate, and macOS and Windows have only been tested in CI so far. Please report problems in [Crate's issues](https://github.com/thecrateapp/crate/issues).
+Separate tracks into drums, bass, vocals and the rest on your own computer and mix the stems in the decks; Smart Mix refines the transitions with what it hears in them.
+It is a beta: stem actions during Smart Mix transitions are off by default, the packages are not signed with a paid certificate, and macOS and Windows have only been tested in CI so far. Please report problems in [Crate's issues](https://github.com/thecrateapp/crate/issues).
 
 ## Downloads
 
@@ -39,6 +40,12 @@ Decks is a fork of Mixxx and installs next to it without sharing anything:
 its own program (`crate-decks`), data (`/usr/share/crate-decks`), settings folder (`~/.cratedecks`), library database and desktop entry.
 The `.deb` installs alongside Ubuntu's and Debian's `mixxx` package.
 On macOS, `Decks.app` has its own bundle id (`app.cratemusic.decks`) and keeps its settings in its own container: it never reads or moves Mixxx's.
+
+## Stems
+
+Separation runs on your computer with ONNX Runtime, included in every package; the model (`htdemucs`) downloads the first time, after asking.
+It runs on the CPU everywhere, and faster on a GPU: on macOS through CoreML; on Windows through DirectML, which Decks offers to download (about 9 MB) with the model; on Linux with NVIDIA, if your system already has CUDA 13 and cuDNN 9, after downloading ONNX Runtime's CUDA library (about 230 MB) by itself.
+On macOS, local separation needs macOS 14 on Apple silicon, 13.4 on Intel; Decks still runs on older versions without it.
 
 ## Requirements
 
