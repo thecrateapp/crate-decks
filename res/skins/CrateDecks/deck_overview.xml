@@ -70,6 +70,12 @@ Variables: ChanNum, Size, plus the colours CrateDeck, WaveLow, WaveMid and
           <Opacity>0.12</Opacity>
         </MarkRange>
       </Overview>
+      <!-- Replaced by the lane (crate::widgets::MixSpanLane) of the deck it
+           names when the skin loads -->
+      <Label>
+        <ObjectName>CrateMixSpanSlot</ObjectName>
+        <Text><Variable name="Group"/></Text>
+      </Label>
       <!-- Replaced by the lane (crate::widgets::DownloadedRanges) of the
            deck it names when the skin loads -->
       <Label>

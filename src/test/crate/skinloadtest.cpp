@@ -91,6 +91,7 @@
 #include "crate/ui/skin/preferencescontrol.h"
 #include "crate/ui/widgets/camelotwheel.h"
 #include "crate/ui/widgets/downloadedranges.h"
+#include "crate/ui/widgets/mixspanlane.h"
 #include "crate/ui/widgets/transitionplanview.h"
 #include "database/mixxxdb.h"
 #include "dialog/dlgabout.h"
@@ -604,6 +605,46 @@ TEST_F(CrateSkinLoadTest, SmartMixLineHidesOnAShortScreen) {
         ASSERT_NE(nullptr, pRow);
         EXPECT_EQ(shown, pRow->isVisibleTo(decks.skin())) << size.width();
     }
+}
+
+// The dotted span of the transition, under every overview
+TEST_F(CrateSkinLoadTest, ALaneUnderEveryOverviewShowsTheMixSpan) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    const QList<crate::widgets::MixSpanLane*> lanes =
+            decks.skin()->findChildren<crate::widgets::MixSpanLane*>();
+    const QList<QWidget*> overviews =
+            decks.skin()->findChildren<QWidget*>(QStringLiteral("CrateOverview"));
+    ASSERT_FALSE(lanes.isEmpty());
+    EXPECT_EQ(overviews.size(), lanes.size());
+    ControlObject::getControl(QStringLiteral("[Channel1]"), QStringLiteral("duration"))
+            ->forceSet(480.0);
+    ControlObject::getControl(QStringLiteral("[Channel2]"), QStringLiteral("duration"))
+            ->forceSet(480.0);
+    crate::LiveMix* pMix = crate::CrateServers::instance()->liveMix();
+    ASSERT_NE(nullptr, pMix);
+    const crate::LiveMixInput input = liveMixInput();
+    pMix->setSource([input] { return std::optional<crate::LiveMixInput>(input); });
+    const auto shown = [&lanes] {
+        return static_cast<int>(std::count_if(lanes.cbegin(),
+                lanes.cend(),
+                [](const crate::widgets::MixSpanLane* pLane) {
+                    return pLane->span().has_value();
+                }));
+    };
+    waitFor([] { return false; }, 100);
+    // Deck A and deck B, in every layout that has their overview
+    EXPECT_GE(shown(), 2);
+    for (const crate::widgets::MixSpanLane* pLane : lanes) {
+        EXPECT_TRUE(pLane->parentWidget()->objectName().startsWith(
+                QLatin1String("CrateOverviewBox")));
+    }
+    pMix->setSource({});
+    EXPECT_EQ(0, shown());
 }
 
 TEST_F(CrateSkinLoadTest, IsDefaultSkin) {

@@ -5617,6 +5617,7 @@ if(CRATE)
       src/crate/ui/widgets/instrumentpainter.cpp
       src/crate/ui/widgets/levelring.cpp
       src/crate/ui/widgets/downloadedranges.cpp
+      src/crate/ui/widgets/mixspanlane.cpp
       src/crate/ui/widgets/progresslane.cpp
       src/crate/ui/widgets/transitionplanview.cpp
       src/crate/ui/widgets/transitionplanviewmodel.cpp
@@ -5729,6 +5730,7 @@ if(CRATE)
         src/test/crate/transitionplanview_test.cpp
         src/test/crate/livemix_test.cpp
         src/test/crate/mixlinetext_test.cpp
+        src/test/crate/mixspanlane_test.cpp
         src/test/crate/transitionplanviewmodel_test.cpp
     )
   endif()

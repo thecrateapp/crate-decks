@@ -17,6 +17,7 @@
 #include "control/controlobject.h"
 #include "crate/crateservers.h"
 #include "crate/playback/progressiveplayback.h"
+#include "crate/smartmix/livemix.h"
 #include "crate/ui/delegates/delegatestyle.h"
 #include "crate/ui/skin/crateserverstatus.h"
 #include "crate/ui/skin/decktrackfields.h"
@@ -26,6 +27,8 @@
 #include "crate/ui/skin/preferencescontrol.h"
 #include "crate/ui/widgets/downloadedranges.h"
 #include "crate/ui/widgets/instrumentpainter.h"
+#include "crate/ui/widgets/mixspanlane.h"
+#include "mixer/playermanager.h"
 #include "util/logger.h"
 #include "widget/wpushbutton.h"
 
@@ -268,6 +271,43 @@ void passStackedLabelClicksThrough(QWidget* pSkinRoot) {
     }
 }
 
+/// The transition's span (crate::widgets::MixSpanLane) in the slot under
+/// every overview, which names its deck
+void placeMixSpans(QWidget* pSkinRoot, const SkinVariables& variables, LiveMix* pMix) {
+    const QString kSlot = QStringLiteral("CrateMixSpanSlot");
+    const QList<QLabel*> placeholders = pSkinRoot->findChildren<QLabel*>(kSlot);
+    if (placeholders.isEmpty()) {
+        return;
+    }
+    const widgets::InstrumentStyle style = widgets::InstrumentStyle::fromVariables(variables);
+    for (QLabel* pSlot : placeholders) {
+        QWidget* const pBox = pSlot->parentWidget();
+        auto* const pLayout = pBox ? qobject_cast<QBoxLayout*>(pBox->layout()) : nullptr;
+        if (!pLayout) {
+            continue;
+        }
+        const QString group = pSlot->text().trimmed();
+        int deck = 0;
+        PlayerManager::isDeckGroup(group, &deck);
+        // Decks A and C, and B and D
+        auto* const pLane = new widgets::MixSpanLane(
+                deck % 2 == 0 ? style.deckB : style.deckA, style, pBox);
+        pLayout->insertWidget(pLayout->indexOf(pSlot), pLane);
+        if (pMix) {
+            const auto show = [group, pLane, pMix] {
+                const double seconds =
+                        ControlObject::get(ConfigKey(group, QStringLiteral("duration")));
+                pLane->setSpan(mixSpanOf(group, pMix->snapshot(), 1000.0 * seconds));
+            };
+            QObject::connect(pMix, &LiveMix::changed, pLane, show);
+            show();
+        }
+        // Hidden, never deleted: upstream keeps the skin's widgets
+        pSlot->hide();
+        pSlot->setObjectName(kSlot + QStringLiteral("Placed"));
+    }
+}
+
 } // namespace
 
 void placeDownloadedRanges(QWidget* pSkinRoot,
@@ -337,6 +377,7 @@ void prepareLoadedSkin(QWidget* pSkinRoot,
 
     CrateServers* const pServers = CrateServers::instance();
     bindMixLines(pSkinRoot, variables, pServers ? pServers->liveMix() : nullptr);
+    placeMixSpans(pSkinRoot, variables, pServers ? pServers->liveMix() : nullptr);
     placeDownloadedRanges(pSkinRoot,
             variables,
             pServers ? pServers->progressivePlayback() : nullptr);
