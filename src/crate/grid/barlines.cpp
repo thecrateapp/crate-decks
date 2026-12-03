@@ -83,4 +83,8 @@ double barLineAlpha(int gridAlphaPercent) {
     return std::clamp(2 * gridAlphaPercent / 100.0, 0.0, 1.0);
 }
 
+double beatLineAlpha(int gridAlphaPercent) {
+    return barLineAlpha(gridAlphaPercent) / 2;
+}
+
 } // namespace crate::grid

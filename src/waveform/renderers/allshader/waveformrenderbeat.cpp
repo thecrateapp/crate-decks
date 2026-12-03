@@ -190,13 +190,22 @@ bool WaveformRenderBeat::preprocessInner() {
 
     DEBUG_ASSERT(reserved == vertexUpdater.index());
 
-    material().setUniform(1, m_color);
-    markDirtyMaterial();
 #ifdef __CRATE__
     DEBUG_ASSERT(reservedBars == barUpdater.index());
+    const int gridAlpha = qRound(m_color.alphaF() * 100.0f);
     QColor barColor = m_color;
-    barColor.setAlphaF(static_cast<float>(
-            crate::grid::barLineAlpha(qRound(m_color.alphaF() * 100.0f))));
+    barColor.setAlphaF(static_cast<float>(crate::grid::barLineAlpha(gridAlpha)));
+    QColor beatColor = m_color;
+    if (downbeat) {
+        // Bars have to stand out from the beats
+        beatColor.setAlphaF(static_cast<float>(crate::grid::beatLineAlpha(gridAlpha)));
+    }
+    material().setUniform(1, beatColor);
+#else
+    material().setUniform(1, m_color);
+#endif
+    markDirtyMaterial();
+#ifdef __CRATE__
     m_pBarLines->markDirtyGeometry();
     m_pBarLines->material().setUniform(1, barColor);
     m_pBarLines->markDirtyMaterial();

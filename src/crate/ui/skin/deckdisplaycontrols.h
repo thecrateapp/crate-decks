@@ -30,7 +30,10 @@ class DeckDisplayControls : public QObject {
     /// `crate_mix_start_position`, `crate_mix_entry_position`,
     /// `crate_bass_swap_position` and `crate_mix_end_position`: the outgoing
     /// deck's start, bass swap and end, the incoming deck's entry and bass
-    /// swap; every other deck has none.
+    /// swap; every other deck has none. `crate_mix_marks`, which the skin's
+    /// marks take as their visibility, is 1 while the deck has any, and
+    /// goes through 0 when one moves: the waveforms only read their marks
+    /// again on a visibility or cue change.
     void showMix(const std::optional<LiveMix::Snapshot>& snapshot);
     /// `crate_downbeat_position`
     void setDownbeat(const QString& group, std::optional<double> engineSamples);
@@ -43,6 +46,7 @@ class DeckDisplayControls : public QObject {
         std::unique_ptr<ControlObject> pMixEntry;
         std::unique_ptr<ControlObject> pBassSwap;
         std::unique_ptr<ControlObject> pMixEnd;
+        std::unique_ptr<ControlObject> pMarks;
         std::unique_ptr<ControlObject> pDownbeat;
         std::unique_ptr<ControlObject> pCached;
     };

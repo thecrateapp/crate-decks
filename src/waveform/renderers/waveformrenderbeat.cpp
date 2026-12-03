@@ -81,6 +81,13 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
     painter->setRenderHint(QPainter::Antialiasing);
 
+#if defined(__CRATE__) && !defined(MIXXX_USE_QOPENGL)
+    if (crate::grid::deckDownbeat(m_waveformRenderer->getGroup())) {
+        // Bars have to stand out from the beats
+        m_beatColor.setAlphaF(static_cast<float>(crate::grid::beatLineAlpha(alpha)));
+    }
+#endif
+
     QPen beatPen(m_beatColor);
     beatPen.setWidthF(std::max(1.0, scaleFactor()));
     painter->setPen(beatPen);

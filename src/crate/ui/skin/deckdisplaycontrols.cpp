@@ -1,5 +1,7 @@
 #include "crate/ui/skin/deckdisplaycontrols.h"
 
+#include <algorithm>
+
 #include "audio/frame.h"
 #include "control/controlobject.h"
 #include "moc_deckdisplaycontrols.cpp"
@@ -33,6 +35,7 @@ DeckDisplayControls::DeckDisplayControls(
         deck.pMixEntry = control(group, "crate_mix_entry_position", kNone);
         deck.pBassSwap = control(group, "crate_bass_swap_position", kNone);
         deck.pMixEnd = control(group, "crate_mix_end_position", kNone);
+        deck.pMarks = control(group, "crate_mix_marks", 0.0);
         deck.pDownbeat = control(group, "crate_downbeat_position", kNone);
         deck.pCached = control(group, "crate_track_cached", 0.0);
     }
@@ -78,10 +81,26 @@ void DeckDisplayControls::showMix(const std::optional<LiveMix::Snapshot>& snapsh
             swap = snapshot->incomingBassSwapMs;
         }
         Deck& deck = m_decks[index];
-        deck.pMixStart->set(engineSamples(group, start));
-        deck.pMixEntry->set(engineSamples(group, entry));
-        deck.pBassSwap->set(engineSamples(group, swap));
-        deck.pMixEnd->set(engineSamples(group, end));
+        const std::array<std::pair<ControlObject*, double>, 4> marks{{
+                {deck.pMixStart.get(), engineSamples(group, start)},
+                {deck.pMixEntry.get(), engineSamples(group, entry)},
+                {deck.pBassSwap.get(), engineSamples(group, swap)},
+                {deck.pMixEnd.get(), engineSamples(group, end)},
+        }};
+        const bool moved = std::any_of(marks.cbegin(), marks.cend(), [](const auto& mark) {
+            return mark.first->get() != mark.second;
+        });
+        if (!moved) {
+            continue;
+        }
+        // Hidden while they move, then shown where they are now
+        deck.pMarks->set(0.0);
+        bool any = false;
+        for (const auto& [pControl, value] : marks) {
+            pControl->set(value);
+            any = any || value != kNone;
+        }
+        deck.pMarks->set(any ? 1.0 : 0.0);
     }
 }
 

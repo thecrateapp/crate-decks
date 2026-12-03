@@ -77,7 +77,8 @@ mix start to the exit. Incoming: from the entry for the plan's duration at the i
   (`downbeatAnchorMs`), only with a time signature of 4 or none, and only when a beat of the track's grid lies within
   10 ms of the anchor. A grid the DJ moved away from the anchor gets no bars.
 - The beat renderers (`waveformrenderbeat.cpp`, software and `allshader`) draw the beats whose distance from that
-  beat is a multiple of 4 at twice the beat grid's opacity, capped at 100 %. This is a patch to Mixxx files, under
+  beat is a multiple of 4 at twice the beat grid's opacity, capped at 100 %, and the other beats at half the bar's
+  (at the default 90 % opacity a bar would otherwise look like any beat). This is a patch to Mixxx files, under
   `__CRATE__`, recorded in `CRATE_PATCHES.md`; the decision of which beat is a bar lives in a function of Crate's.
 - Local tracks and tracks without a downbeat look as they do today.
 

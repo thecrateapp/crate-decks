@@ -89,6 +89,7 @@ Variables:
         <!-- Smart Mix's transition (crate::DeckDisplayControls) -->
         <Mark>
           <Control>crate_mix_start_position</Control>
+          <VisibilityControl>[Channel<Variable name="ChanNum"/>],crate_mix_marks</VisibilityControl>
           <Text>MIX START</Text>
           <Align>top|right</Align>
           <Color><Variable name="DeckColor"/></Color>
@@ -96,6 +97,7 @@ Variables:
         </Mark>
         <Mark>
           <Control>crate_mix_entry_position</Control>
+          <VisibilityControl>[Channel<Variable name="ChanNum"/>],crate_mix_marks</VisibilityControl>
           <Text>ENTRY</Text>
           <Align>top|right</Align>
           <Color><Variable name="DeckColor"/></Color>
@@ -103,6 +105,7 @@ Variables:
         </Mark>
         <Mark>
           <Control>crate_bass_swap_position</Control>
+          <VisibilityControl>[Channel<Variable name="ChanNum"/>],crate_mix_marks</VisibilityControl>
           <Text>BASS SWAP</Text>
           <Align>top|right</Align>
           <Color><Variable name="DeckColor"/></Color>
@@ -110,6 +113,7 @@ Variables:
         </Mark>
         <Mark>
           <Control>crate_mix_end_position</Control>
+          <VisibilityControl>[Channel<Variable name="ChanNum"/>],crate_mix_marks</VisibilityControl>
           <Text>EXIT</Text>
           <Align>top|right</Align>
           <Color><Variable name="DeckColor"/></Color>

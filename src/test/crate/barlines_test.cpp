@@ -86,10 +86,15 @@ TEST(CrateBarLinesTest, EmptyBeforeTheFirstBar) {
     EXPECT_EQ(1, first->beat);
 }
 
-TEST(CrateBarLinesTest, BarAlphaDoublesAndCaps) {
+// A bar stands out at any beat grid opacity: the mockup's 20 and 40 %, and
+// still two to one at the default 90 %
+TEST(CrateBarLinesTest, BarsAreTwiceTheBeats) {
     EXPECT_DOUBLE_EQ(0.4, grid::barLineAlpha(20));
+    EXPECT_DOUBLE_EQ(0.2, grid::beatLineAlpha(20));
     EXPECT_DOUBLE_EQ(1.0, grid::barLineAlpha(90));
+    EXPECT_DOUBLE_EQ(0.5, grid::beatLineAlpha(90));
     EXPECT_DOUBLE_EQ(0.0, grid::barLineAlpha(0));
+    EXPECT_DOUBLE_EQ(0.0, grid::beatLineAlpha(0));
 }
 
 class CrateDeckDownbeatTest : public MixxxTest {

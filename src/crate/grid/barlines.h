@@ -54,8 +54,11 @@ std::optional<PhrasePosition> phrasePositionAt(const mixxx::Beats& beats,
 /// `crate_downbeat_position` control; none without the control or a value.
 std::optional<mixxx::audio::FramePos> deckDownbeat(const QString& group);
 
-/// The opacity of a bar line when the beat lines have `gridAlphaPercent`:
-/// twice theirs, at most 1.
+/// The opacity of a bar line on a grid with a downbeat, for the beat grid
+/// opacity `gridAlphaPercent`: twice it, at most 1.
 double barLineAlpha(int gridAlphaPercent);
+/// And of the other beat lines there: half a bar line's, so that bars stand
+/// out whatever the opacity. Without a downbeat the grid keeps its own.
+double beatLineAlpha(int gridAlphaPercent);
 
 } // namespace crate::grid
