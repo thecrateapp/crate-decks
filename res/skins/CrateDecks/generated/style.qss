@@ -949,9 +949,6 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
   min-height: 18px;
   max-height: 18px;
 }
-#CratePhraseRuler {
-  border-image: url(skins:CrateDecks/generated/controls/phrase-ruler.svg) 0 0 0 0 stretch stretch;
-}
 #CratePhraseText {
   font-family: "JetBrains Mono";
   font-size: 11px;

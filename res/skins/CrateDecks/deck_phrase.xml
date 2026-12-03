@@ -1,9 +1,8 @@
 <!--
-  Phrase rule under the overview (GU1 proposal): 64 beats with beat, bar
-  and phrase ticks, the bar and the phrase. Laid out until Crate's phrase
-  analysis reaches the deck (plans F5 and F6): it needs the deck's position
-  in the phrase, which no control has yet. Below the 768 px breakpoint the
-  mockups leave it out.
+  Phrase rule under the overview (GU1): 64 beats with beat, bar and four-bar
+  ticks, the bar and the position in blocks of 16 bars from the track's
+  downbeat, filled by crate::bindPhraseRules; empty without a downbeat. The
+  deck leaves it out below the 768 px breakpoint.
 Variables: ChanNum
 -->
 <Template>
@@ -14,20 +13,18 @@ Variables: ChanNum
     <Children>
       <Label>
         <ObjectName>MonoPhraseBar</ObjectName>
-        <Text>Bar · 1.1</Text>
+        <Text></Text>
       </Label>
+      <!-- Replaced by the rule (crate::widgets::PhraseRuler) of the deck
+           it names when the skin loads -->
       <Label>
-        <ObjectName>CratePhraseRuler</ObjectName>
-        <SizePolicy>me,f</SizePolicy>
+        <ObjectName>CratePhraseRulerSlot</ObjectName>
+        <Text>[Channel<Variable name="ChanNum"/>]</Text>
       </Label>
       <Label>
         <ObjectName>CratePhraseText</ObjectName>
-        <Text>Phrase 1 · bar 1 of 16</Text>
+        <Text></Text>
       </Label>
     </Children>
-    <Connection>
-      <ConfigKey>[CrateDecks],show_phrase_rule</ConfigKey>
-      <BindProperty>visible</BindProperty>
-    </Connection>
   </WidgetGroup>
 </Template>

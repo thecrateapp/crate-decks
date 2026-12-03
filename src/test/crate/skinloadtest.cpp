@@ -1732,6 +1732,83 @@ TEST_F(CrateSkinLoadTest, DeckShowsBufferingAndTheDownloadedLane) {
     pPlayback->detach(group);
 }
 
+/// The phrase rule of the deck `group`, as bindPhraseRules placed it.
+QWidget* phraseRow(QWidget* pSkin, const QString& group) {
+    const QList<QLabel*> placed =
+            pSkin->findChildren<QLabel*>(QStringLiteral("CratePhraseRulerSlotPlaced"));
+    for (const QLabel* pSlot : placed) {
+        if (pSlot->text().trimmed() == group) {
+            return pSlot->parentWidget();
+        }
+    }
+    return nullptr;
+}
+
+// The rule under the overview counts bars from the deck's downbeat
+TEST_F(CrateSkinLoadTest, PhraseRuleFollowsTheDeck) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    decks.mainWindow()->resize(QSize(1920, 1080));
+    const QString group = QStringLiteral("[Channel1]");
+    // 120 BPM at 44.1 kHz: a beat every 22050 frames, ten minutes
+    TrackPointer pTrack = Track::newTemporary(
+            QDir(profile.path()).filePath(QStringLiteral("phrase.mp3")));
+    pTrack->setAudioProperties(mixxx::audio::ChannelCount::stereo(),
+            mixxx::audio::SampleRate(44100),
+            mixxx::audio::Bitrate(),
+            mixxx::Duration::fromSeconds(600));
+    pTrack->trySetBeats(mixxx::Beats::fromConstTempo(mixxx::audio::SampleRate(44100),
+            mixxx::audio::FramePos(0.0),
+            mixxx::Bpm(120.0)));
+    PlayerInfo::instance().setTrackInfo(group, pTrack);
+    waitFor([] { return false; }, 100);
+    const double samples = 600.0 * 44100 * 2;
+    const auto set = [&group](const char* item, double value) {
+        ControlObject::getControl(group, QString::fromLatin1(item))->forceSet(value);
+    };
+    set("track_samples", samples);
+    set("crate_downbeat_position", 0.0);
+    // Bar 49, beat 3
+    set("playposition", (194 * 22050.0 + 100) * 2 / samples);
+    waitFor([] { return false; }, 100);
+    QWidget* pRow = phraseRow(decks.skin(), group);
+    ASSERT_NE(nullptr, pRow);
+    EXPECT_QSTRING_EQ(QStringLiteral("Bar · 49.3"), rowText(pRow, QStringLiteral("MonoPhraseBar")));
+    EXPECT_QSTRING_EQ(QStringLiteral("Phrase 4 · bar 1 of 16"),
+            rowText(pRow, QStringLiteral("CratePhraseText")));
+    const int height = pRow->height();
+
+    set("crate_downbeat_position", -1.0);
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QString(), rowText(pRow, QStringLiteral("MonoPhraseBar")));
+    EXPECT_QSTRING_EQ(QString(), rowText(pRow, QStringLiteral("CratePhraseText")));
+    EXPECT_EQ(height, pRow->height());
+}
+
+// GU1: at 1366 x 768 the deck leaves the rule out
+TEST_F(CrateSkinLoadTest, PhraseRuleHidesOnAShortScreen) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    ControlObject::getControl(QStringLiteral("[Channel1]"), QStringLiteral("track_loaded"))
+            ->forceSet(1);
+    for (const auto& [size, shown] : {std::pair{QSize(1920, 1080), true},
+                 std::pair{QSize(1366, 768), false}}) {
+        decks.mainWindow()->resize(size);
+        waitFor([] { return false; }, 100);
+        QWidget* pRow = phraseRow(decks.skin(), QStringLiteral("[Channel1]"));
+        ASSERT_NE(nullptr, pRow);
+        EXPECT_EQ(shown, pRow->isVisibleTo(decks.skin())) << size.width();
+    }
+}
+
 // The head says a deck's track is in Crate's cache
 TEST_F(CrateSkinLoadTest, DeckHeadSaysCached) {
     QTemporaryDir profile;
@@ -2474,31 +2551,17 @@ TEST_F(CrateSkinScreenshots, Capture) {
         }
         return image;
     };
-    // The rows that wait for their data (phrase rule, Smart Mix line,
-    // Crate's track state) are hidden: the "-preview" shots show them laid
-    // out, empty, to compare with the mockups
     const QList<QSize> sizes = {QSize(1920, 1080), QSize(1366, 768)};
-    for (const bool preview : {false, true}) {
-        for (const char* placeholder :
-                {"show_phrase_rule"}) {
-            ControlObject::set(ConfigKey("[CrateDecks]", placeholder), preview ? 1 : 0);
-        }
-        for (const int deckCount : {2, 4}) {
-            ControlObject::set(ConfigKey("[Skin]", "show_4decks"), deckCount == 4 ? 1 : 0);
-            for (const QSize& size : sizes) {
-                decks.mainWindow()->resize(size);
-                capture(QStringLiteral("%1-%2deck-%3%4")
-                                .arg(skin.toLower(), QString::number(deckCount))
-                                .arg(size.width())
-                                .arg(preview ? QStringLiteral("-preview") : QString()));
-            }
+    for (const int deckCount : {2, 4}) {
+        ControlObject::set(ConfigKey("[Skin]", "show_4decks"), deckCount == 4 ? 1 : 0);
+        for (const QSize& size : sizes) {
+            decks.mainWindow()->resize(size);
+            capture(QStringLiteral("%1-%2deck-%3")
+                            .arg(skin.toLower(), QString::number(deckCount))
+                            .arg(size.width()));
         }
     }
     // The maximised library, with two and four decks
-    for (const char* placeholder :
-            {"show_phrase_rule"}) {
-        ControlObject::set(ConfigKey("[CrateDecks]", placeholder), 0);
-    }
     ControlObject::set(ConfigKey("[Skin]", "show_maximized_library"), 1);
     for (const int deckCount : {2, 4}) {
         ControlObject::set(ConfigKey("[Skin]", "show_4decks"), deckCount == 4 ? 1 : 0);
