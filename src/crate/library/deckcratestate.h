@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <array>
 #include <functional>
@@ -8,13 +9,10 @@
 
 #include "crate/analysis/mixprofile.h"
 #include "crate/cache/audiocache.h"
+#include "crate/ui/skin/deckdisplaycontrols.h"
 #include "track/track_decl.h"
 
 class PlayerInfo;
-
-namespace crate {
-class DeckDisplayControls;
-} // namespace crate
 
 namespace crate::library {
 
@@ -35,8 +33,9 @@ class DeckCrateState : public QObject {
         std::function<bool(const cache::TrackKey&)> isCached;
         /// Calls `done` with the track's mix profile, or none, now or later
         std::function<void(const cache::TrackKey&, ProfileDone done)> profileOf;
-        /// Not owned
-        DeckDisplayControls* pControls = nullptr;
+        /// Not owned: at quit CrateServers, and its controls, go before the
+        /// decks unload their tracks
+        QPointer<DeckDisplayControls> pControls;
     };
 
     explicit DeckCrateState(Options options, QObject* pParent = nullptr);

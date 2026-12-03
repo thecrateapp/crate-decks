@@ -164,4 +164,14 @@ TEST_F(CrateDeckStateTest, CachedFollowsTheCache) {
     EXPECT_EQ(1.0, cached());
 }
 
+// At quit CrateServers, and its controls, go before the decks unload their
+// tracks
+TEST_F(CrateDeckStateTest, OutlivesTheDeckControls) {
+    load(track(QStringLiteral("crate-a")));
+    m_pControls.reset();
+    load(TrackPointer());
+    m_pState->cacheChanged();
+    answerProfile();
+}
+
 } // namespace
