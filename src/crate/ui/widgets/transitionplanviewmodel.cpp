@@ -411,6 +411,7 @@ void TransitionPlanViewModel::placeMoments() {
             }
         }
     }
+    m_entryOnIntroCue = introEdgeOnCue.has_value();
     if (introEdgeOnCue) {
         entry.label += kSeparator + tr("intro cue");
     }

@@ -5551,6 +5551,7 @@ if(CRATE)
       src/crate/smartmix/controlautomation.cpp
       src/crate/smartmix/curves.cpp
       src/crate/smartmix/eqmap.cpp
+      src/crate/smartmix/livemix.cpp
       src/crate/smartmix/localrefiner.cpp
       src/crate/smartmix/planclient.cpp
       src/crate/smartmix/planvalidator.cpp
@@ -5720,6 +5721,7 @@ if(CRATE)
         src/test/crate/levelring_test.cpp
         src/test/crate/downloadedranges_test.cpp
         src/test/crate/transitionplanview_test.cpp
+        src/test/crate/livemix_test.cpp
         src/test/crate/transitionplanviewmodel_test.cpp
     )
   endif()

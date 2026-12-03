@@ -170,6 +170,10 @@ class TransitionPlanViewModel : public QObject {
     double rangeEndMs() const {
         return m_rangeEndMs;
     }
+    /// The plan cued the incoming track on one of its Intro's ends
+    bool entryOnIntroCue() const {
+        return m_entryOnIntroCue;
+    }
     /// The transition: the incoming deck enters at its start
     double windowStartMs() const {
         return m_windowStartMs;
@@ -252,6 +256,7 @@ class TransitionPlanViewModel : public QObject {
     std::optional<int> m_windowBars;
     QVector<Tick> m_outgoingTicks;
     QVector<Tick> m_incomingTicks;
+    bool m_entryOnIntroCue = false;
     QVector<Moment> m_moments;
     std::optional<BassSwap> m_bassSwap;
     std::optional<Tempo> m_tempo;
