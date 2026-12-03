@@ -35,6 +35,7 @@
 #include "crate/cratepreferences.h"
 #include "crate/smartmix/autodjsmartmixadapter.h"
 #include "crate/smartmix/autodjsmartmixmode.h"
+#include "crate/smartmix/livemixsources.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/sethistory.h"
 #include "crate/smartmix/smartmixdirector.h"
@@ -746,7 +747,8 @@ class AutoDJSmartMixAdapterTest : public AutoDJSmartMixTest {
             return serverId == kServer ? m_pPlans.get() : nullptr;
         };
         options.capabilitiesOf =
-                [](const QString&) -> std::optional<crate::Capabilities> {
+                [this](const QString&) -> std::optional<crate::Capabilities> {
+            ++m_capabilityReads;
             const auto capabilities = crate::Capabilities::fromJson(
                     QJsonDocument::fromJson(R"({"smart_mix": {"available": true,
                         "planner_version": "smart-mix-v2",
@@ -892,6 +894,8 @@ class AutoDJSmartMixAdapterTest : public AutoDJSmartMixTest {
     std::unique_ptr<crate::Client> m_pClient;
     std::unique_ptr<crate::PlanClient> m_pPlans;
     FakeEnvironment* m_pEnvironment = nullptr;
+    /// How often the adapter read the server's capabilities
+    int m_capabilityReads = 0;
     QStringList m_eqDecks;
     /// The files of the Crate tracks of kUids.
     QStringList m_crateFiles;
@@ -932,6 +936,78 @@ TEST_F(AutoDJSmartMixAdapterTest, NoUpcomingEdgeInAnotherAutoDjMode) {
     config()->setValue(ConfigKey(QStringLiteral("[Auto DJ]"), QStringLiteral("TransitionMode")),
             static_cast<int>(TransitionMode::FullIntroOutro));
     EXPECT_FALSE(m_pAdapter->upcomingEdge().has_value());
+}
+
+// The decks ask for the upcoming edge ten times a second, all session long
+TEST_F(AutoDJSmartMixAdapterTest, AskingForTheUpcomingEdgeIsQuietAndCheap) {
+    makeAdapter();
+    startSmartMix();
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    answerPlans();
+    ASSERT_TRUE(waitFor([this] { return m_pPlans->cachedPlans() == 2; }));
+    QCoreApplication::processEvents();
+    ASSERT_TRUE(m_pAdapter->upcomingEdge().has_value());
+
+    static int planContextLines = 0;
+    planContextLines = 0;
+    static QtMessageHandler pPrevious = nullptr;
+    pPrevious = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext& context, const QString& message) {
+                if (message.contains(QLatin1String("Plan context"))) {
+                    ++planContextLines;
+                }
+                pPrevious(type, context, message);
+            });
+    const int reads = m_capabilityReads;
+    for (int i = 0; i < 50; ++i) {
+        EXPECT_TRUE(m_pAdapter->upcomingEdge().has_value());
+    }
+    qInstallMessageHandler(pPrevious);
+    EXPECT_EQ(0, planContextLines);
+    EXPECT_LE(m_capabilityReads - reads, 1);
+}
+
+// What the decks show through a transition Auto DJ hands to the director
+TEST_F(AutoDJSmartMixAdapterTest, LiveMixFollowsAutoDJsTransition) {
+    makeAdapter();
+    startSmartMix();
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    answerPlans();
+    ASSERT_TRUE(waitFor([this] { return m_pPlans->cachedPlans() == 2; }));
+    QCoreApplication::processEvents();
+    crate::LiveMix mix;
+    QSignalSpy changed(&mix, &crate::LiveMix::changed);
+    mix.setSource([this] {
+        return crate::readLiveMix(nullptr, m_pAdapter.get(), PlayerInfo::instance());
+    });
+    ASSERT_TRUE(mix.snapshot().has_value());
+    EXPECT_EQ(crate::LiveMixInput::Phase::Planned, mix.snapshot()->phase);
+    EXPECT_EQ(QStringLiteral("[Channel1]"), mix.snapshot()->outgoingGroup);
+    EXPECT_EQ(QStringLiteral("[Channel2]"), mix.snapshot()->incomingGroup);
+    const double plannedStartMs = mix.snapshot()->startMs;
+
+    ASSERT_TRUE(playDeck1Until([this] { return fading(); }).has_value());
+    mix.refresh();
+    ASSERT_TRUE(mix.snapshot().has_value());
+    EXPECT_EQ(crate::LiveMixInput::Phase::Prepared, mix.snapshot()->phase);
+    EXPECT_NEAR(plannedStartMs, mix.snapshot()->startMs, 1.0);
+
+    play(director()->report().plannedStartOutgoingMs -
+            deck1.playposition.get() * kSeconds[0] * 1000.0 + 2 * kTickMs);
+    ASSERT_EQ(crate::SmartMixDirector::State::Running, director()->state());
+    mix.refresh();
+    ASSERT_TRUE(mix.snapshot().has_value());
+    EXPECT_EQ(crate::LiveMixInput::Phase::Running, mix.snapshot()->phase);
+    EXPECT_DOUBLE_EQ(director()->report().startOutgoingMs, mix.snapshot()->startMs);
+    EXPECT_DOUBLE_EQ(
+            director()->report().startOutgoingMs + director()->report().durationMs,
+            mix.snapshot()->exitMs);
+    ASSERT_TRUE(mix.progress().has_value());
+    EXPECT_TRUE(mix.progress()->running);
+    // Laid out once for each phase, not as the decks move
+    play(500.0);
+    mix.refresh();
+    EXPECT_EQ(3, changed.count());
 }
 
 // The director plays the server's plan: armed at the handover, the plan's

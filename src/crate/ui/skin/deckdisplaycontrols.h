@@ -35,7 +35,8 @@ class DeckDisplayControls : public QObject {
     /// goes through 0 when one moves: the waveforms only read their marks
     /// again on a visibility or cue change.
     void showMix(const std::optional<LiveMix::Snapshot>& snapshot);
-    /// `crate_downbeat_position`
+    /// `crate_downbeat_position`. Setting the value it has again goes through
+    /// none: the grid under it may have changed.
     void setDownbeat(const QString& group, std::optional<double> engineSamples);
     /// `crate_track_cached`
     void setCached(const QString& group, bool cached);

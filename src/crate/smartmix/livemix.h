@@ -8,6 +8,7 @@
 #include <optional>
 #include <utility>
 
+#include "audio/frame.h"
 #include "crate/smartmix/transitionplan.h"
 #include "crate/ui/widgets/transitionplanviewmodel.h"
 
@@ -30,6 +31,9 @@ struct LiveMixInput {
     widgets::PlanDeck incoming;
     /// Where the outgoing deck is, in its track's milliseconds.
     double outgoingPositionMs = 0.0;
+    /// The outgoing deck's downbeat (`crate_downbeat_position`), which its
+    /// bars count from.
+    std::optional<mixxx::audio::FramePos> outgoingDownbeat;
     /// Running: where the director started and how long it plays (it
     /// shortens a transition to the outgoing track).
     std::optional<std::pair<double, double>> played;
@@ -55,7 +59,8 @@ class LiveMix : public QObject {
         double entryMs = 0.0;
         double incomingExitMs = 0.0;
         std::optional<double> incomingBassSwapMs;
-        /// The outgoing deck's bar of the entry; none without a grid
+        /// The outgoing deck's bar of the entry, as its phrase rule counts it;
+        /// none without a grid and a downbeat
         std::optional<int> entryBar;
         /// The plan cued the incoming track on its Intro
         bool entryOnIntroCue = false;

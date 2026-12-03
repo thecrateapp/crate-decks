@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "control/controlobject.h"
+#include "control/controlproxy.h"
 #include "crate/ui/skin/deckdisplaycontrols.h"
 #include "mixer/playerinfo.h"
 #include "test/mixxxtest.h"
@@ -147,6 +148,26 @@ TEST_F(CrateDeckStateTest, GridMovedByTheDjDropsTheBars) {
     // Back on the anchor, the bars come back
     pTrack->trySetBeats(grid(0.0));
     QCoreApplication::processEvents();
+    EXPECT_DOUBLE_EQ(kDownbeatSamples, downbeat());
+}
+
+// Halved or doubled on a paused deck, the grid keeps its beat on the
+// downbeat but counts other bars: whoever counts them has to hear of it
+TEST_F(CrateDeckStateTest, AnEditedGridIsAnnounced) {
+    const TrackPointer pTrack = track(QStringLiteral("crate-a"));
+    load(pTrack);
+    answerProfile();
+    ASSERT_DOUBLE_EQ(kDownbeatSamples, downbeat());
+    ControlProxy proxy(kDeck1, QStringLiteral("crate_downbeat_position"));
+    int announced = 0;
+    QObject listener;
+    proxy.connectValueChanged(&listener, [&announced](double) {
+        ++announced;
+    });
+    pTrack->trySetBeats(mixxx::Beats::fromConstTempo(
+            mixxx::audio::SampleRate(kSampleRate), FramePos(0.0), mixxx::Bpm(240.0)));
+    QCoreApplication::processEvents();
+    EXPECT_GT(announced, 0);
     EXPECT_DOUBLE_EQ(kDownbeatSamples, downbeat());
 }
 

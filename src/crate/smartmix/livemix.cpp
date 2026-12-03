@@ -2,13 +2,12 @@
 
 #include <algorithm>
 
+#include "crate/grid/barlines.h"
 #include "moc_livemix.cpp"
 
 namespace crate {
 
 namespace {
-
-using Side = widgets::TransitionPlanViewModel::Side;
 
 QString numberKey(double value) {
     return QString::number(value, 'f', 3);
@@ -46,6 +45,7 @@ QStringList keyOf(const LiveMixInput& input) {
     if (input.played) {
         key << numberKey(input.played->first) << numberKey(input.played->second);
     }
+    key << numberKey(input.outgoingDownbeat ? input.outgoingDownbeat->value() : -1.0);
     return key + deckKey(input.outgoing) + deckKey(input.incoming);
 }
 
@@ -114,7 +114,18 @@ void LiveMix::layOut(const LiveMixInput& input) {
         snapshot.bassSwapMs = snapshot.startMs + into;
         snapshot.incomingBassSwapMs = m_model.incomingPositionAt(windowStart + into);
     }
-    snapshot.entryBar = m_model.barAt(Side::Outgoing, windowStart);
+    // The bar the outgoing deck's phrase rule counts there; none without a
+    // downbeat to count from
+    if (const mixxx::BeatsPointer& pBeats = input.outgoing.pBeats;
+            pBeats && input.outgoingDownbeat) {
+        // The slack takes a start on the beat that lands just before it
+        const double frame = (snapshot.startMs + grid::kDownbeatToleranceMs) *
+                pBeats->getSampleRate().toDouble() / 1000.0;
+        if (const auto position = grid::phrasePositionAt(
+                    *pBeats, *input.outgoingDownbeat, mixxx::audio::FramePos(frame))) {
+            snapshot.entryBar = position->bar;
+        }
+    }
     snapshot.entryOnIntroCue = m_model.entryOnIntroCue();
     m_snapshot = snapshot;
 }

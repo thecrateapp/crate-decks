@@ -109,8 +109,23 @@ TEST_F(CrateLiveMixTest, MomentsOfABeatmatchWithBassSwap) {
                     (*snapshot.bassSwapMs - snapshot.startMs) * plan.incomingTempoRatio,
             *snapshot.incomingBassSwapMs,
             1.0);
-    EXPECT_EQ(model.barAt(TransitionPlanViewModel::Side::Outgoing, startMs()), snapshot.entryBar);
+    // Without a downbeat no bar is named
+    EXPECT_FALSE(snapshot.entryBar.has_value());
     EXPECT_FALSE(snapshot.entryOnIntroCue);
+}
+
+// The incoming deck names the same bar the outgoing deck's phrase rule counts
+// there: from its downbeat, not from the grid's first marker
+TEST_F(CrateLiveMixTest, EntryBarCountsFromTheDownbeat) {
+    const double beatMs = 60000.0 / 124.0;
+    // The downbeat on the third beat of the grid, the transition on beat 401:
+    // 399 beats after it, in bar 100 (the first marker would say 101)
+    m_input->outgoingDownbeat = mixxx::audio::FramePos(2 * beatMs * kSampleRate / 1000.0);
+    m_input->phase = LiveMixInput::Phase::Running;
+    m_input->played = std::make_pair(401 * beatMs, 64000.0);
+    m_mix.refresh();
+    ASSERT_TRUE(m_mix.snapshot().has_value());
+    EXPECT_EQ(std::optional<int>(100), m_mix.snapshot()->entryBar);
 }
 
 TEST_F(CrateLiveMixTest, EntryOnTheIntroCueIsSaid) {

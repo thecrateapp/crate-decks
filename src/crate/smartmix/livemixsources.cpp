@@ -1,6 +1,7 @@
 #include "crate/smartmix/livemixsources.h"
 
 #include "control/controlobject.h"
+#include "crate/grid/barlines.h"
 #include "crate/smartmix/autodjsmartmixadapter.h"
 #include "crate/smartmix/smartmixassist.h"
 #include "crate/smartmix/smartmixdirector.h"
@@ -55,6 +56,7 @@ std::optional<LiveMixInput> inputOf(LiveMixInput::Phase phase,
     input.plan = plan;
     input.outgoing = *outgoing;
     input.incoming = *incoming;
+    input.outgoingDownbeat = grid::deckDownbeat(outgoingGroup);
     input.outgoingPositionMs = outgoing->durationMs *
             deckValue(outgoingGroup, QStringLiteral("playposition"), 0.0);
     if (phase == LiveMixInput::Phase::Running && director.report().durationMs > 0.0) {

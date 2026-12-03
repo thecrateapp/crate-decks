@@ -107,7 +107,13 @@ void DeckDisplayControls::showMix(const std::optional<LiveMix::Snapshot>& snapsh
 void DeckDisplayControls::setDownbeat(
         const QString& group, std::optional<double> engineSamples) {
     if (Deck* const pDeck = deckOf(group)) {
-        pDeck->pDownbeat->set(engineSamples.value_or(kNone));
+        const double value = engineSamples.value_or(kNone);
+        if (value != kNone && pDeck->pDownbeat->get() == value) {
+            // The same beat on an edited grid counts other bars: through none,
+            // so that whoever counts them hears of it
+            pDeck->pDownbeat->set(kNone);
+        }
+        pDeck->pDownbeat->set(value);
     }
 }
 
