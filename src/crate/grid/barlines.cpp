@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "control/controlobject.h"
 #include "crate/analysis/mixprofile.h"
 
 namespace crate::grid {
@@ -66,6 +67,16 @@ std::optional<PhrasePosition> phrasePositionAt(const mixxx::Beats& beats,
     result.beatInPhrase = count % kBeatsPerPhrase;
     result.barInPhrase = result.beatInPhrase / kBeatsPerBar + 1;
     return result;
+}
+
+std::optional<mixxx::audio::FramePos> deckDownbeat(const QString& group) {
+    const ControlObject* pControl = ControlObject::getControl(
+            ConfigKey(group, QStringLiteral("crate_downbeat_position")),
+            ControlFlag::NoWarnIfMissing);
+    if (!pControl || pControl->get() < 0.0) {
+        return std::nullopt;
+    }
+    return mixxx::audio::FramePos::fromEngineSamplePos(pControl->get());
 }
 
 double barLineAlpha(int gridAlphaPercent) {

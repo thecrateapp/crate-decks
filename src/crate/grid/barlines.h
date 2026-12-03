@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QString>
 #include <optional>
 
 #include "audio/frame.h"
@@ -48,6 +49,10 @@ struct PhrasePosition {
 std::optional<PhrasePosition> phrasePositionAt(const mixxx::Beats& beats,
         mixxx::audio::FramePos downbeat,
         mixxx::audio::FramePos position);
+
+/// The downbeat of the track on the deck `group`, from its
+/// `crate_downbeat_position` control; none without the control or a value.
+std::optional<mixxx::audio::FramePos> deckDownbeat(const QString& group);
 
 /// The opacity of a bar line when the beat lines have `gridAlphaPercent`:
 /// twice theirs, at most 1.

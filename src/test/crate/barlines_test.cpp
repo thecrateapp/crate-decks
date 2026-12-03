@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include "control/controlobject.h"
 #include "crate/analysis/mixprofile.h"
+#include "test/mixxxtest.h"
 
 namespace {
 
@@ -88,6 +90,24 @@ TEST(CrateBarLinesTest, BarAlphaDoublesAndCaps) {
     EXPECT_DOUBLE_EQ(0.4, grid::barLineAlpha(20));
     EXPECT_DOUBLE_EQ(1.0, grid::barLineAlpha(90));
     EXPECT_DOUBLE_EQ(0.0, grid::barLineAlpha(0));
+}
+
+class CrateDeckDownbeatTest : public MixxxTest {
+};
+
+// What the beat renderers ask for each deck
+TEST_F(CrateDeckDownbeatTest, FromTheDecksControl) {
+    const QString group = QStringLiteral("[Channel1]");
+    EXPECT_FALSE(grid::deckDownbeat(group).has_value());
+    ControlObject control(ConfigKey(group, QStringLiteral("crate_downbeat_position")),
+            true,
+            false,
+            false,
+            -1.0);
+    EXPECT_FALSE(grid::deckDownbeat(group).has_value());
+    control.set(beat(4).toEngineSamplePos());
+    ASSERT_TRUE(grid::deckDownbeat(group).has_value());
+    EXPECT_DOUBLE_EQ(beat(4).value(), grid::deckDownbeat(group)->value());
 }
 
 } // namespace

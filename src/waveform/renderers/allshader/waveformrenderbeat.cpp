@@ -2,6 +2,9 @@
 
 #include <QDomNode>
 
+#ifdef __CRATE__
+#include "crate/grid/barlines.h"
+#endif
 #include "engine/engine.h"
 #include "moc_waveformrenderbeat.cpp"
 #include "rendergraph/geometry.h"
@@ -24,6 +27,12 @@ WaveformRenderBeat::WaveformRenderBeat(WaveformWidgetRenderer* waveformWidget,
           m_isSlipRenderer(type == ::WaveformRendererAbstract::Slip) {
     initForRectangles<UniColorMaterial>(0);
     setUsePreprocess(true);
+#ifdef __CRATE__
+    auto pBarLines = std::make_unique<GeometryNode>();
+    pBarLines->initForRectangles<UniColorMaterial>(0);
+    m_pBarLines = pBarLines.get();
+    appendChildNode(std::move(pBarLines));
+#endif
 }
 
 void WaveformRenderBeat::setup(const QDomNode& node, const SkinContext& skinContext) {
@@ -41,6 +50,10 @@ void WaveformRenderBeat::preprocess() {
     if (!preprocessInner()) {
         geometry().allocate(0);
         markDirtyGeometry();
+#ifdef __CRATE__
+        m_pBarLines->geometry().allocate(0);
+        m_pBarLines->markDirtyGeometry();
+#endif
     }
 }
 
@@ -107,9 +120,22 @@ bool WaveformRenderBeat::preprocessInner() {
     //   int numBearsInRange = trackBeats->numBeatsInRange(startPosition, endPosition);
     // for this, but there have been reports of that method failing with a DEBUG_ASSERT.
     int numBeatsInRange = 0;
+#ifdef __CRATE__
+    const auto downbeat = crate::grid::deckDownbeat(m_waveformRenderer->getGroup());
+    const auto startsBar = [&](mixxx::audio::FramePos beat) {
+        return downbeat && crate::grid::isBarBeat(*trackBeats, beat, *downbeat);
+    };
+    int numBarsInRange = 0;
+#endif
     for (auto it = trackBeats->iteratorFrom(startPosition);
             it != trackBeats->cend() && *it <= endPosition;
             ++it) {
+#ifdef __CRATE__
+        if (startsBar(*it)) {
+            numBarsInRange++;
+            continue;
+        }
+#endif
         numBeatsInRange++;
     }
 
@@ -120,6 +146,11 @@ bool WaveformRenderBeat::preprocessInner() {
     geometry().allocate(reserved);
 
     VertexUpdater vertexUpdater{geometry().vertexDataAs<Geometry::Point2D>()};
+#ifdef __CRATE__
+    const int reservedBars = numBarsInRange * numVerticesPerLine * numBoxesPerBeat;
+    m_pBarLines->geometry().allocate(reservedBars);
+    VertexUpdater barUpdater{m_pBarLines->geometry().vertexDataAs<Geometry::Point2D>()};
+#endif
 
     const float boxBreadth = splitStemTracks
             ? rendererBreadth / static_cast<float>(mixxx::kMaxSupportedStems)
@@ -138,14 +169,20 @@ bool WaveformRenderBeat::preprocessInner() {
         const float x1 = static_cast<float>(xBeatPoint);
         const float x2 = x1 + 1.f;
 
+#ifdef __CRATE__
+        VertexUpdater& lines = startsBar(*it) ? barUpdater : vertexUpdater;
+#else
+        VertexUpdater& lines = vertexUpdater;
+#endif
+
         if (m_isSlipRenderer && splitStemTracks) {
             for (int stemIdx = 0; stemIdx < mixxx::kMaxSupportedStems; ++stemIdx) {
                 const float posy1 = stemIdx * boxBreadth;
                 const float posy2 = posy1 + boxBreadth / 2.f;
-                vertexUpdater.addRectangle({x1, posy1}, {x2, posy2});
+                lines.addRectangle({x1, posy1}, {x2, posy2});
             }
         } else {
-            vertexUpdater.addRectangle({x1, 0.f},
+            lines.addRectangle({x1, 0.f},
                     {x2, m_isSlipRenderer ? rendererBreadth / 2 : rendererBreadth});
         }
     }
@@ -155,6 +192,15 @@ bool WaveformRenderBeat::preprocessInner() {
 
     material().setUniform(1, m_color);
     markDirtyMaterial();
+#ifdef __CRATE__
+    DEBUG_ASSERT(reservedBars == barUpdater.index());
+    QColor barColor = m_color;
+    barColor.setAlphaF(static_cast<float>(
+            crate::grid::barLineAlpha(qRound(m_color.alphaF() * 100.0f))));
+    m_pBarLines->markDirtyGeometry();
+    m_pBarLines->material().setUniform(1, barColor);
+    m_pBarLines->markDirtyMaterial();
+#endif
 
     return true;
 }
