@@ -575,4 +575,62 @@ TEST_F(CrateTransitionPlanViewModelTest, ReadsTheDeckFromItsTrack) {
     EXPECT_FALSE(hotcue->endMs);
 }
 
+// The low EQ lane: each deck's bass as the director cuts it, 1 flat
+TEST_F(CrateTransitionPlanViewModelTest, LowsFollowTheBassSwap) {
+    const TransitionPlan longBlend = plan(QStringLiteral("synthetic-assist-long-blend.json"));
+    ASSERT_TRUE(longBlend.hasBassHandoff());
+    TransitionPlanViewModel model;
+    model.setPlan(longBlend,
+            outgoingDeck(durationMs(kOutgoingUid)),
+            incomingDeck(durationMs(kIncomingUid)));
+    ASSERT_TRUE(model.lows().has_value());
+    const auto& lows = *model.lows();
+    EXPECT_DOUBLE_EQ(1.0, lows.outgoing.first().value);
+    EXPECT_DOUBLE_EQ(0.0, lows.incoming.first().value);
+    EXPECT_DOUBLE_EQ(0.0, lows.outgoing.last().value);
+    EXPECT_DOUBLE_EQ(1.0, lows.incoming.last().value);
+}
+
+TEST_F(CrateTransitionPlanViewModelTest, LowsAreFlatWithoutAHandoff) {
+    TransitionPlan longBlend = plan(QStringLiteral("synthetic-assist-long-blend.json"));
+    longBlend.bassHandoff = TransitionPlan::BassHandoff::None;
+    TransitionPlanViewModel model;
+    model.setPlan(longBlend,
+            outgoingDeck(durationMs(kOutgoingUid)),
+            incomingDeck(durationMs(kIncomingUid)));
+    ASSERT_TRUE(model.lows().has_value());
+    for (const auto& points : {model.lows()->outgoing, model.lows()->incoming}) {
+        for (const auto& point : points) {
+            EXPECT_DOUBLE_EQ(1.0, point.value);
+        }
+    }
+}
+
+TEST_F(CrateTransitionPlanViewModelTest, NoLowsWhenTheBassStemsSwap) {
+    TransitionPlan longBlend = plan(QStringLiteral("synthetic-assist-long-blend.json"));
+    longBlend.stemActions.bassOnStems = true;
+    TransitionPlanViewModel model;
+    model.setPlan(longBlend,
+            outgoingDeck(durationMs(kOutgoingUid)),
+            incomingDeck(durationMs(kIncomingUid)));
+    EXPECT_FALSE(model.lows().has_value());
+}
+
+// The crossfader lane: the plan's blend, 0 the outgoing deck, 1 the incoming
+TEST_F(CrateTransitionPlanViewModelTest, BlendFollowsThePlansCurve) {
+    const TransitionPlan longBlend = plan(QStringLiteral("synthetic-assist-long-blend.json"));
+    ASSERT_EQ(TransitionPlan::Curve::DjBlend, longBlend.curve);
+    TransitionPlanViewModel model;
+    model.setPlan(longBlend,
+            outgoingDeck(durationMs(kOutgoingUid)),
+            incomingDeck(durationMs(kIncomingUid)));
+    ASSERT_TRUE(model.blend().has_value());
+    const auto& blend = *model.blend();
+    ASSERT_EQ(TransitionPlanViewModel::kCurvePoints + 1, blend.size());
+    EXPECT_DOUBLE_EQ(0.0, blend.first().value);
+    EXPECT_DOUBLE_EQ(1.0, blend.last().value);
+    EXPECT_DOUBLE_EQ(crate::curves::crossfade(0.5, true),
+            blend.at(TransitionPlanViewModel::kCurvePoints / 2).value);
+}
+
 } // namespace

@@ -373,6 +373,7 @@ QtObject {
 
     // instrument
     readonly property var dashSpoke: [{{dashSpoke.list}}]
+    readonly property var dashBlend: [{{dashBlend.list}}]
     readonly property real arrowMarkerSize: {{arrowMarkerSize}}
     readonly property real arrowMarkerBox: {{arrowMarkerBox}}
     readonly property real arrowMarkerTip: {{arrowMarkerTip}}

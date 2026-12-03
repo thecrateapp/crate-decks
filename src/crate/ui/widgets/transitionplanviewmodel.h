@@ -75,7 +75,8 @@ struct PlanDeck {
 ///   handoffProgress, over the swap of curves::bassCutDb()), the incoming
 ///   deck's tempo (the director's rate in a beatmatch, then
 ///   curves::tempoRestore()), both decks' levels (curves::transitionGain(),
-///   what the director plays), and the beatmatched span.
+///   what the director plays) and lows (curves::bassCutDb()), the
+///   crossfader's blend (curves::crossfade()), and the beatmatched span.
 /// - Now: the outgoing deck's position, and its bar.
 ///
 /// Times are where the director plays them: the window starts at
@@ -209,6 +210,16 @@ class TransitionPlanViewModel : public QObject {
     const std::optional<Levels>& levels() const {
         return m_levels;
     }
+    /// Both decks' lows over the transition, 1 flat and 0 cut by
+    /// curves::kBassCutDb; none when the bass stems swap instead.
+    const std::optional<Levels>& lows() const {
+        return m_lows;
+    }
+    /// The crossfader's blend along the plan's curve, 0 the outgoing deck
+    /// and 1 the incoming one.
+    const std::optional<QVector<Point>>& blend() const {
+        return m_blend;
+    }
     /// "B −1.5 dB": a deck's staging gain; empty at 0 dB (Smart Mix only
     /// lowers a track).
     QString gainLabel(Side side) const;
@@ -261,6 +272,8 @@ class TransitionPlanViewModel : public QObject {
     std::optional<BassSwap> m_bassSwap;
     std::optional<Tempo> m_tempo;
     std::optional<Levels> m_levels;
+    std::optional<Levels> m_lows;
+    std::optional<QVector<Point>> m_blend;
     double m_nowMs = 0.0;
 };
 

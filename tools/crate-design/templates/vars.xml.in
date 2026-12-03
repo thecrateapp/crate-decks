@@ -168,6 +168,7 @@
   <SetVariable name="CrateInstDashTelemetry">{{dashTelemetry}}</SetVariable>
   <SetVariable name="CrateInstDashAxis">{{dashAxis}}</SetVariable>
   <SetVariable name="CrateInstDashSpoke">{{dashSpoke}}</SetVariable>
+  <SetVariable name="CrateInstDashBlend">{{dashBlend}}</SetVariable>
   <SetVariable name="CrateInstOpacityContext">{{opacityContext}}</SetVariable>
   <SetVariable name="CrateInstOpacityGuide">{{opacityGuide}}</SetVariable>
   <SetVariable name="CrateInstArrowMarkerSize">{{arrowMarkerSize}}</SetVariable>

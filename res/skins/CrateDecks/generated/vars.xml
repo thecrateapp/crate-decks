@@ -168,6 +168,7 @@
   <SetVariable name="CrateInstDashTelemetry">1 5</SetVariable>
   <SetVariable name="CrateInstDashAxis">1 7</SetVariable>
   <SetVariable name="CrateInstDashSpoke">1.5 4</SetVariable>
+  <SetVariable name="CrateInstDashBlend">12 3 2 3</SetVariable>
   <SetVariable name="CrateInstOpacityContext">0.25</SetVariable>
   <SetVariable name="CrateInstOpacityGuide">0.45</SetVariable>
   <SetVariable name="CrateInstArrowMarkerSize">5</SetVariable>
