@@ -336,7 +336,9 @@ TEST_F(CrateProgressiveLoadTest, DeckGetsThePlaybackRulesAndUnloadLetsGo) {
         const qint64 contiguousEnd = gap ? gap->start : pDownload->byteLength();
         const double downloadedSeconds =
                 static_cast<double>(contiguousEnd - kAudioStart) / kBytesPerSecond;
-        EXPECT_NEAR(downloadedSeconds, pGuard->secondsAhead(), 0.1);
+        // Never more than is there; the download may have grown since the
+        // guard measured it
+        EXPECT_LE(pGuard->secondsAhead(), downloadedSeconds + 0.05);
     }
 
     // Ejected: unregistered, and the download lets go
