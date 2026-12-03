@@ -325,7 +325,19 @@ TEST_F(CrateProgressiveLoadTest, DeckGetsThePlaybackRulesAndUnloadLetsGo) {
     EXPECT_TRUE(pGuard->isAttached());
     pGuard->update();
     EXPECT_GE(pGuard->secondsAhead(), 11.0);
-    EXPECT_LT(pGuard->secondsAhead(), 12.0);
+    // Exactly what is downloaded without a gap from the start: a slow
+    // runner gets bigger chunks past the 11 s, so no fixed upper bound
+    {
+        // Scoped: holding the download would keep it alive after the eject
+        const auto pDownload = download();
+        ASSERT_NE(nullptr, pDownload);
+        const auto gap =
+                pDownload->downloadedRanges().firstGapAfter(0, pDownload->byteLength());
+        const qint64 contiguousEnd = gap ? gap->start : pDownload->byteLength();
+        const double downloadedSeconds =
+                static_cast<double>(contiguousEnd - kAudioStart) / kBytesPerSecond;
+        EXPECT_NEAR(downloadedSeconds, pGuard->secondsAhead(), 0.1);
+    }
 
     // Ejected: unregistered, and the download lets go
     PlayerInfo::instance().setTrackInfo(kDeck1, TrackPointer());
