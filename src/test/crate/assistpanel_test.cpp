@@ -31,6 +31,7 @@
 #include "crate/cratepreferences.h"
 #include "crate/smartmix/curves.h"
 #include "crate/smartmix/eqmap.h"
+#include "crate/smartmix/livemixsources.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/smartmixassist.h"
 #include "crate/smartmix/smartmixdirector.h"
@@ -504,6 +505,43 @@ TEST_F(CrateSmartMixAssistTest, AutoDJComesFirst) {
     // From the plan client's cache
     EXPECT_EQ(1, planRequests().size());
     EXPECT_TRUE(m_pAssist->canExecute());
+}
+
+// What the decks show of the assistant's plan
+TEST_F(CrateSmartMixAssistTest, LiveMixReadsTheAssistantsPlan) {
+    readyPlan();
+    auto input = crate::readLiveMix(m_pAssist.get(), nullptr, PlayerInfo::instance());
+    ASSERT_TRUE(input.has_value());
+    EXPECT_EQ(kDeck1, input->outgoing.group);
+    EXPECT_EQ(kDeck2, input->incoming.group);
+    EXPECT_EQ(crate::LiveMixInput::Phase::Planned, input->phase);
+    EXPECT_DOUBLE_EQ(kOutgoingSeconds * 1000.0, input->outgoing.durationMs);
+    EXPECT_NEAR(kCueMs - 60000.0, input->outgoingPositionMs, 1.0);
+    EXPECT_FALSE(input->played.has_value());
+
+    ASSERT_TRUE(m_pAssist->prepare());
+    input = crate::readLiveMix(m_pAssist.get(), nullptr, PlayerInfo::instance());
+    ASSERT_TRUE(input.has_value());
+    EXPECT_EQ(crate::LiveMixInput::Phase::Prepared, input->phase);
+}
+
+// Another track, or none, on a deck of the plan: nothing of it stays, even
+// before the assistant has asked again
+TEST_F(CrateSmartMixAssistTest, LiveMixEmptiesWhenATrackIsEjected) {
+    readyPlan();
+    crate::LiveMix mix;
+    mix.setSource([this] {
+        return crate::readLiveMix(m_pAssist.get(), nullptr, PlayerInfo::instance());
+    });
+    ASSERT_TRUE(mix.snapshot().has_value());
+    const QString other = getTestDataDir().filePath(QStringLiteral("other.mp3"));
+    PlayerInfo::instance().setTrackInfo(kDeck2, Track::newTemporary(other));
+    mix.refresh();
+    EXPECT_FALSE(mix.snapshot().has_value());
+
+    PlayerInfo::instance().setTrackInfo(kDeck2, TrackPointer());
+    mix.refresh();
+    EXPECT_FALSE(mix.snapshot().has_value());
 }
 
 // A new track on the other deck asks for its plan.

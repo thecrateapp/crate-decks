@@ -50,6 +50,8 @@
 #include "crate/smartmix/assistpanel.h"
 #include "crate/smartmix/autodjsmartmixadapter.h"
 #include "crate/smartmix/eqmap.h"
+#include "crate/smartmix/livemix.h"
+#include "crate/smartmix/livemixsources.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/sethistory.h"
 #include "crate/smartmix/smartmixassist.h"
@@ -493,6 +495,7 @@ CrateServerFeature::CrateServerFeature(Library* pLibrary,
 CrateServerFeature::~CrateServerFeature() {
     // Its entries leave upstream's track menus with it
     crate::ui::setTrackMenuProvider(nullptr);
+    detachLiveMix();
     disconnect(m_selectionConnection);
     m_pCompatibles.reset();
     stopLoading();
@@ -876,6 +879,7 @@ void CrateServerFeature::startLoading() {
     };
     // The old ones first, after a stopLoading(): the adapter is Auto DJ's
     // director while it lives, and the assistant owns its controls
+    detachLiveMix();
     m_pAssist.reset();
     m_pSmartMix.reset();
     if (!m_pSetHistory) {
@@ -952,6 +956,7 @@ void CrateServerFeature::startLoading() {
         assist.deckPlaysStems = deckPlaysStems;
         assist.transitionStarted = transitionStarted;
         m_pAssist = std::make_unique<SmartMixAssist>(std::move(assist));
+        attachLiveMix(pPlayerInfo);
     }
     if (m_pAssistPanel) {
         m_pAssistPanel->setAssist(m_pAssist.get());
@@ -1163,6 +1168,28 @@ void CrateServerFeature::updateCacheItem() {
             }
             return;
         }
+    }
+}
+
+void CrateServerFeature::attachLiveMix(PlayerInfo* pPlayerInfo) {
+    LiveMix* const pMix = m_pServers ? m_pServers->liveMix() : nullptr;
+    if (!pMix) {
+        return;
+    }
+    pMix->setSource([pAssist = m_pAssist.get(), pAutoDj = m_pSmartMix.get(), pPlayerInfo] {
+        return readLiveMix(pAssist, pAutoDj, *pPlayerInfo);
+    });
+    // Without waiting for its next tick
+    connect(m_pAssist.get(), &SmartMixAssist::changed, pMix, &LiveMix::refresh);
+    connect(m_pAssist->director(), &SmartMixDirector::stateChanged, pMix, &LiveMix::refresh);
+    connect(m_pSmartMix.get(), &AutoDJSmartMixAdapter::refreshed, pMix, &LiveMix::refresh);
+    connect(m_pSmartMix->director(), &SmartMixDirector::stateChanged, pMix, &LiveMix::refresh);
+}
+
+void CrateServerFeature::detachLiveMix() {
+    // Its source reads the assistant and the adapter
+    if (LiveMix* const pMix = m_pServers ? m_pServers->liveMix() : nullptr) {
+        pMix->setSource({});
     }
 }
 

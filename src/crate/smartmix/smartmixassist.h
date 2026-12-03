@@ -150,6 +150,9 @@ class SmartMixAssist : public QObject {
     const std::optional<TransitionPlan>& plan() const {
         return m_plan;
     }
+    /// Both decks still hold the tracks of plan(): another track on one of
+    /// them makes it stale before the assistant asks again.
+    bool planFitsDecks() const;
     /// What Decks' local refinement changed in the server's plan
     /// (LocalRefiner::Result::changes); empty when plan() is the server's.
     const QStringList& localChanges() const {

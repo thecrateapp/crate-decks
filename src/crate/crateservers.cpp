@@ -18,6 +18,7 @@
 #include "crate/db/crateserverschema.h"
 #include "crate/playback/progressiveplayback.h"
 #include "crate/session/cratesecretstore.h"
+#include "crate/smartmix/livemix.h"
 #include "crate/stems/stemsidecar.h"
 #include "crate/writeback/cratecorrections.h"
 #include "crate/writeback/cratecuesync.h"
@@ -99,6 +100,10 @@ void CrateServers::setInstance(CrateServers* pInstance) {
 }
 
 void CrateServers::start() {
+    if (!m_pLiveMix) {
+        // Before the skin, which shows it
+        m_pLiveMix = std::make_unique<LiveMix>();
+    }
     if (!m_pPlayback) {
         // Before the skin: it binds the guards' controls
         m_pPlayback = std::make_unique<playback::ProgressivePlayback>(

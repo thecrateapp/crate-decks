@@ -165,6 +165,19 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
         return m_pDirector.get();
     }
 
+    /// The transition the decks are on, or the next one, while Auto DJ is on
+    /// in Crate Smart Mix.
+    struct Edge {
+        QString fromGroup;
+        QString toGroup;
+        TransitionPlan plan;
+        SmartMixDirector::State state = SmartMixDirector::State::Idle;
+    };
+    /// The director's plan once it has a transition; before that, the cached
+    /// plan from the playing one of Auto DJ's decks to the other, as the
+    /// director would play it. None unless both decks hold its tracks.
+    std::optional<Edge> upcomingEdge() const;
+
     /// The planner context of the server's edges.
     PlanContext contextFor(const QString& serverId) const;
     /// The director's options for an Auto DJ transition.
@@ -202,6 +215,9 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     /// Auto DJ's two decks: the first left one and the first right one.
     QStringList autoDjDecks() const;
     TrackPointer trackOn(const QString& group) const;
+    bool decksHold(const TransitionPlan& plan,
+            const QString& fromGroup,
+            const QString& toGroup) const;
     std::optional<cache::TrackKey> crateTrackOn(const QString& group) const;
     /// The cached plan of the edge between the tracks on these decks, if any.
     std::optional<TransitionPlan> cachedPlanFor(

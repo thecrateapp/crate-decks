@@ -200,6 +200,17 @@ QString SmartMixAssist::incomingFor(const QString& master) const {
     return {};
 }
 
+bool SmartMixAssist::planFitsDecks() const {
+    if (!m_plan) {
+        return false;
+    }
+    const auto outgoing = crateTrackOn(m_outgoing);
+    const auto incoming = crateTrackOn(m_incoming);
+    return outgoing && incoming &&
+            outgoing->entityUid.compare(m_plan->outgoingTrackEntityUid, Qt::CaseInsensitive) == 0 &&
+            incoming->entityUid.compare(m_plan->incomingTrackEntityUid, Qt::CaseInsensitive) == 0;
+}
+
 std::optional<cache::TrackKey> SmartMixAssist::crateTrackOn(const QString& group) const {
     const TrackPointer pTrack = m_pPlayerInfo->getTrackInfo(group);
     if (!pTrack || !m_options.trackOfFile) {

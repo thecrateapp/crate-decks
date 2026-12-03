@@ -184,6 +184,53 @@ QStringList AutoDJSmartMixAdapter::autoDjDecks() const {
     return {left, right};
 }
 
+std::optional<AutoDJSmartMixAdapter::Edge> AutoDJSmartMixAdapter::upcomingEdge() const {
+    if (!autoDjInSmartMix()) {
+        return std::nullopt;
+    }
+    if (m_pDirector->isActive() && m_pDirector->plan()) {
+        if (!decksHold(*m_pDirector->plan(), m_fromGroup, m_toGroup)) {
+            return std::nullopt;
+        }
+        return Edge{m_fromGroup, m_toGroup, *m_pDirector->plan(), m_pDirector->state()};
+    }
+    const QStringList decks = autoDjDecks();
+    if (decks.size() != 2) {
+        return std::nullopt;
+    }
+    const bool firstPlays = deckControl(decks[0], QStringLiteral("play")).value_or(0.0) > 0.0;
+    const bool secondPlays = deckControl(decks[1], QStringLiteral("play")).value_or(0.0) > 0.0;
+    if (firstPlays == secondPlays) {
+        return std::nullopt;
+    }
+    const QString from = firstPlays ? decks[0] : decks[1];
+    const QString to = firstPlays ? decks[1] : decks[0];
+    const auto cached = cachedPlanFor(from, to);
+    if (!cached) {
+        return std::nullopt;
+    }
+    const auto durationMs = [](const QString& group) {
+        return static_cast<qint64>(std::llround(
+                deckControl(group, QStringLiteral("duration")).value_or(0.0) *
+                1000.0));
+    };
+    const auto playable = cached->playable(durationMs(from), durationMs(to));
+    if (!playable) {
+        return std::nullopt;
+    }
+    return Edge{from, to, *playable, SmartMixDirector::State::Idle};
+}
+
+bool AutoDJSmartMixAdapter::decksHold(const TransitionPlan& plan,
+        const QString& fromGroup,
+        const QString& toGroup) const {
+    const auto outgoing = crateTrackOn(fromGroup);
+    const auto incoming = crateTrackOn(toGroup);
+    return outgoing && incoming &&
+            outgoing->entityUid.compare(plan.outgoingTrackEntityUid, Qt::CaseInsensitive) == 0 &&
+            incoming->entityUid.compare(plan.incomingTrackEntityUid, Qt::CaseInsensitive) == 0;
+}
+
 TrackPointer AutoDJSmartMixAdapter::trackOn(const QString& group) const {
     return m_pPlayerInfo->getTrackInfo(group);
 }

@@ -5552,6 +5552,7 @@ if(CRATE)
       src/crate/smartmix/curves.cpp
       src/crate/smartmix/eqmap.cpp
       src/crate/smartmix/livemix.cpp
+      src/crate/smartmix/livemixsources.cpp
       src/crate/smartmix/localrefiner.cpp
       src/crate/smartmix/planclient.cpp
       src/crate/smartmix/planvalidator.cpp

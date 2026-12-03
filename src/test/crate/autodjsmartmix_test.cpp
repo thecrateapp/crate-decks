@@ -900,6 +900,40 @@ class AutoDJSmartMixAdapterTest : public AutoDJSmartMixTest {
     std::unique_ptr<crate::AutoDJSmartMixAdapter> m_pAdapter;
 };
 
+// The decks show the next transition before Auto DJ hands it over
+TEST_F(AutoDJSmartMixAdapterTest, UpcomingEdgeIsTheCachedPlanBeforeTheHandover) {
+    makeAdapter();
+    startSmartMix();
+    EXPECT_FALSE(m_pAdapter->upcomingEdge().has_value());
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    answerPlans();
+    ASSERT_TRUE(waitFor([this] { return m_pPlans->cachedPlans() == 2; }));
+    auto edge = m_pAdapter->upcomingEdge();
+    ASSERT_TRUE(edge.has_value());
+    EXPECT_EQ(QStringLiteral("[Channel1]"), edge->fromGroup);
+    EXPECT_EQ(QStringLiteral("[Channel2]"), edge->toGroup);
+    EXPECT_EQ(kUids[0], edge->plan.outgoingTrackEntityUid);
+    EXPECT_EQ(kUids[1], edge->plan.incomingTrackEntityUid);
+    EXPECT_EQ(crate::SmartMixDirector::State::Idle, edge->state);
+
+    ASSERT_TRUE(playDeck1Until([this] { return fading(); }).has_value());
+    edge = m_pAdapter->upcomingEdge();
+    ASSERT_TRUE(edge.has_value());
+    EXPECT_EQ(QStringLiteral("[Channel1]"), edge->fromGroup);
+    EXPECT_EQ(crate::SmartMixDirector::State::Armed, edge->state);
+}
+
+TEST_F(AutoDJSmartMixAdapterTest, NoUpcomingEdgeInAnotherAutoDjMode) {
+    makeAdapter();
+    startSmartMix();
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    answerPlans();
+    ASSERT_TRUE(waitFor([this] { return m_pPlans->cachedPlans() == 2; }));
+    config()->setValue(ConfigKey(QStringLiteral("[Auto DJ]"), QStringLiteral("TransitionMode")),
+            static_cast<int>(TransitionMode::FullIntroOutro));
+    EXPECT_FALSE(m_pAdapter->upcomingEdge().has_value());
+}
+
 // The director plays the server's plan: armed at the handover, the plan's
 // beatmatch from its cue, the incoming deck with keylock on, and Auto DJ goes
 // on with the queue once the outgoing deck stops.
