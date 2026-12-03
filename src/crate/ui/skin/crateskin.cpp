@@ -31,6 +31,7 @@
 #include "crate/ui/widgets/mixspanlane.h"
 #include "mixer/playermanager.h"
 #include "util/logger.h"
+#include "widget/wlabel.h"
 #include "widget/wpushbutton.h"
 
 namespace crate {
@@ -310,6 +311,19 @@ void placeMixSpans(QWidget* pSkinRoot, const SkinVariables& variables, LiveMix* 
 }
 
 } // namespace
+
+void setSkinText(QLabel* pLabel, const QString& text) {
+    if (!pLabel) {
+        return;
+    }
+    if (auto* pSkinLabel = qobject_cast<WLabel*>(pLabel)) {
+        if (pSkinLabel->text() != text) {
+            pSkinLabel->setText(text);
+        }
+    } else if (pLabel->text() != text) {
+        pLabel->setText(text);
+    }
+}
 
 void placeDownloadedRanges(QWidget* pSkinRoot,
         const SkinVariables& variables,

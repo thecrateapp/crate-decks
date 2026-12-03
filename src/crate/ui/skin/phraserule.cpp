@@ -22,12 +22,6 @@ class Copy {
     Q_DECLARE_TR_FUNCTIONS(crate::PhraseRule)
 };
 
-void setText(QLabel* pLabel, const QString& text) {
-    if (pLabel && pLabel->text() != text) {
-        pLabel->setText(text);
-    }
-}
-
 std::optional<grid::PhrasePosition> deckPosition(
         const QString& group, double playPosition, double trackSamples) {
     const auto downbeat = grid::deckDownbeat(group);
@@ -95,8 +89,8 @@ void bindPhraseRules(QWidget* pSkinRoot, const SkinVariables& variables) {
         const auto show = [group, pRuler, pPosition, pSamples, pBar, pPhrase] {
             const PhraseTexts texts =
                     phraseTexts(deckPosition(group, pPosition->get(), pSamples->get()));
-            setText(pBar, texts.bar);
-            setText(pPhrase, texts.phrase);
+            setSkinText(pBar, texts.bar);
+            setSkinText(pPhrase, texts.phrase);
             pRuler->setBeat(texts.beatInPhrase);
         };
         for (ControlProxy* pControl : {pPosition, pSamples, pDownbeat}) {

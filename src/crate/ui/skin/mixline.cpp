@@ -22,12 +22,6 @@ QColor deckColour(const QString& group, const widgets::InstrumentStyle& style) {
     return number % 2 == 0 ? style.deckB : style.deckA;
 }
 
-void setText(QLabel* pLabel, const QString& text) {
-    if (pLabel && pLabel->text() != text) {
-        pLabel->setText(text);
-    }
-}
-
 } // namespace
 
 void bindMixLines(QWidget* pSkinRoot, const SkinVariables& variables, LiveMix* pMix) {
@@ -67,8 +61,8 @@ void bindMixLines(QWidget* pSkinRoot, const SkinVariables& variables, LiveMix* p
             if (pIcon) {
                 pIcon->setVisible(!line.isEmpty());
             }
-            setText(pText, line.text);
-            setText(pCountdown, line.countdown);
+            setSkinText(pText, line.text);
+            setSkinText(pCountdown, line.countdown);
             pLane->setFraction(
                     line.isEmpty() ? std::nullopt : std::make_optional(line.fraction));
         };

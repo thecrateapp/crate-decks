@@ -71,6 +71,7 @@
 #include "crate/recs/recsjson.h"
 #include "crate/smartmix/assistpanel.h"
 #include "crate/smartmix/livemix.h"
+#include "crate/smartmix/livemixsources.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/smartmixassist.h"
 #include "crate/smartmix/smartmixdirector.h"
@@ -87,6 +88,7 @@
 #include "crate/ui/dlgprefcrate.h"
 #include "crate/ui/skin/crateserverstatus.h"
 #include "crate/ui/skin/crateskin.h"
+#include "crate/ui/skin/deckdisplaycontrols.h"
 #include "crate/ui/skin/mixerstyle.h"
 #include "crate/ui/skin/preferencescontrol.h"
 #include "crate/ui/widgets/camelotwheel.h"
@@ -578,6 +580,14 @@ TEST_F(CrateSkinLoadTest, SmartMixLineFollowsTheMix) {
     EXPECT_TRUE(rowText(pIn, QStringLiteral("MonoNext"))
                     .startsWith(QStringLiteral("Smart Mix · incoming from A")));
     EXPECT_EQ(emptyHeight, pOut->height());
+    // The skin's labels keep their own copy of the text, which they paint
+    // again when the deck's body shows and sizes them
+    ControlObject::getControl(QStringLiteral("[Channel1]"), QStringLiteral("track_loaded"))
+            ->forceSet(1);
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QStringLiteral("Smart Mix · next → B · beatmatch · bass swap"),
+            rowText(pOut, QStringLiteral("MonoNext")));
+    EXPECT_QSTRING_EQ(QStringLiteral("1:00"), rowText(pOut, QStringLiteral("CrateNextCountdown")));
 
     pMix->setSource({});
     waitFor([] { return false; }, 100);
@@ -1781,6 +1791,11 @@ TEST_F(CrateSkinLoadTest, PhraseRuleFollowsTheDeck) {
     EXPECT_QSTRING_EQ(QStringLiteral("Phrase 4 · bar 1 of 16"),
             rowText(pRow, QStringLiteral("CratePhraseText")));
     const int height = pRow->height();
+    set("track_loaded", 1);
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QStringLiteral("Bar · 49.3"), rowText(pRow, QStringLiteral("MonoPhraseBar")));
+    EXPECT_QSTRING_EQ(QStringLiteral("Phrase 4 · bar 1 of 16"),
+            rowText(pRow, QStringLiteral("CratePhraseText")));
 
     set("crate_downbeat_position", -1.0);
     waitFor([] { return false; }, 100);
@@ -2890,6 +2905,44 @@ TEST_F(CrateSkinScreenshots, SmartMix) {
     EXPECT_TRUE(assist.prepare());
     capture(QStringLiteral("smartmix-prepared-1920"), QSize(1920, 1080));
     capture(QStringLiteral("smartmix-prepared-1366"), QSize(1366, 768));
+
+    // The live mix on the decks, as the app publishes it: the line, the mix
+    // marks and span, "Cached", and the bars from each grid's first beat
+    crate::LiveMix* pMix = crate::CrateServers::instance()->liveMix();
+    ASSERT_NE(nullptr, pMix);
+    pMix->setSource([&assist] {
+        return crate::readLiveMix(&assist, nullptr, PlayerInfo::instance());
+    });
+    crate::DeckDisplayControls* pControls = crate::CrateServers::instance()->deckControls();
+    ASSERT_NE(nullptr, pControls);
+    const auto publishDecks = [&loads, pControls] {
+        for (const auto& [group, file, bpm, key] : loads) {
+            pControls->setDownbeat(group, 0.0);
+            pControls->setCached(group, true);
+        }
+    };
+    publishDecks();
+    ControlObject::set(ConfigKey("[Channel1]", "playposition"), (330298.0 - 7700.0) / outgoingMs);
+    capture(QStringLiteral("livemix-smartmix-1920"), QSize(1920, 1080));
+    // A taller screen, and the maximised library, give the plan view room for
+    // the low EQ and crossfader lanes
+    const int holdMs = qEnvironmentVariableIntValue("CRATE_SKIN_HOLD_MS");
+    if (holdMs == 0) {
+        // Larger than a compositor's 1920 x 1080 output allows
+        capture(QStringLiteral("livemix-smartmix-2304"), QSize(2304, 1400));
+    }
+    ControlObject::set(ConfigKey("[Skin]", "show_maximized_library"), 1);
+    capture(QStringLiteral("livemix-smartmix-maximised-1920"), QSize(1920, 1080));
+    ControlObject::set(ConfigKey("[Skin]", "show_maximized_library"), 0);
+    ControlObject::set(showSmartMix, 0);
+    publishDecks();
+    capture(QStringLiteral("livemix-1920"), QSize(1920, 1080));
+    // Under a compositor, an outside screenshot can take the GL waveforms
+    waitFor([] { return false; }, holdMs);
+    capture(QStringLiteral("livemix-1366"), QSize(1366, 768));
+    EXPECT_TRUE(pMix->snapshot().has_value());
+    pMix->setSource({});
+    ControlObject::set(showSmartMix, 1);
     assist.cancel();
     ControlObject::set(showSmartMix, 0);
     capture(QStringLiteral("smartmix-closed-1920"), QSize(1920, 1080));
