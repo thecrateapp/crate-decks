@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <algorithm>
+#include <cmath>
 
 #include "control/controlobject.h"
 #include "crate/cratepreferences.h"
@@ -398,12 +399,21 @@ void SmartMixAssist::refineLocally() {
     }
     const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(m_outgoing) &&
             m_options.deckPlaysStems(m_incoming);
+    // No option the director could no longer start on time (STEM-G2
+    // finding 1)
+    std::optional<qint64> earliestStartMs;
+    if (const auto positionMs = outgoingPositionMs()) {
+        const double rate = controlValue(m_outgoing, QStringLiteral("rate_ratio"), 1.0);
+        earliestStartMs = static_cast<qint64>(std::llround(*positionMs +
+                SmartMixDirector::kMinRefinementLeadMs * (rate > 0.0 ? rate : 1.0)));
+    }
     const auto result = m_options.pStemEvidence->refine(*m_serverPlan,
             pOutgoing,
             static_cast<qint64>(durationMs(m_outgoing)),
             pIncoming,
             static_cast<qint64>(durationMs(m_incoming)),
-            stems);
+            stems,
+            earliestStartMs);
     if (!result || !result->refined) {
         return;
     }

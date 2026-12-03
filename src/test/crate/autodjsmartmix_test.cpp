@@ -38,6 +38,7 @@
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/sethistory.h"
 #include "crate/smartmix/smartmixdirector.h"
+#include "crate/smartmix/stemevidencestore.h"
 #include "library/autodj/autodjprocessor.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackschema.h"
@@ -764,6 +765,7 @@ class AutoDJSmartMixAdapterTest : public AutoDJSmartMixTest {
         options.pDirector = std::make_unique<crate::SmartMixDirector>(std::move(pEnvironment));
         options.settleTime = std::chrono::milliseconds(1);
         options.pSetHistory = &m_setHistory;
+        options.pStemEvidence = m_pStemEvidence;
         m_pAdapter = std::make_unique<crate::AutoDJSmartMixAdapter>(std::move(options));
     }
 
@@ -893,6 +895,8 @@ class AutoDJSmartMixAdapterTest : public AutoDJSmartMixTest {
     QStringList m_eqDecks;
     /// The files of the Crate tracks of kUids.
     QStringList m_crateFiles;
+    /// The decks' stem evidence; none by default.
+    crate::StemEvidenceStore* m_pStemEvidence = nullptr;
     std::unique_ptr<crate::AutoDJSmartMixAdapter> m_pAdapter;
 };
 
@@ -1118,6 +1122,128 @@ TEST_F(AutoDJSmartMixAdapterTest, HandsOverAsEarlyAsTheCachedPlanNeeds) {
             2 * kTickMs);
     ASSERT_EQ(crate::SmartMixDirector::State::Running, director()->state());
     EXPECT_LT(director()->report().lateMs, 2 * kTickMs);
+}
+
+// STEM-G2 finding 2: Auto DJ's seconds are the deck's real time (its track's
+// seconds over its rate), the plan's are its track's: the lead converts
+// them, so a deck off its own tempo still gives the director its margin.
+TEST_F(AutoDJSmartMixAdapterTest, LeadFollowsTheDecksRate) {
+    using Adapter = crate::AutoDJSmartMixAdapter;
+    const auto parsed = crate::TransitionPlan::fromJson(
+            QJsonDocument(fixture(QStringLiteral("real-beatmatch.json"))).toJson());
+    ASSERT_TRUE(parsed.ok());
+    crate::TransitionPlan plan = parsed.value();
+    plan.outgoingCueMs = 310000;
+    const auto outgoingMs = static_cast<qint64>(kSeconds[0] * 1000.0);
+    const auto incomingMs = static_cast<qint64>(kSeconds[1] * 1000.0);
+    const double extraSeconds =
+            crate::SmartMixDirector::kPrepareLeadMs / 1000.0 + Adapter::kLeadMarginSeconds;
+    constexpr double kRate = 1.03;
+    EXPECT_NEAR((410.0 - 310.0) / kRate + extraSeconds,
+            Adapter::leadSecondsFor(plan, outgoingMs, incomingMs, 410.0 / kRate, kRate),
+            1e-9);
+}
+
+TEST_F(AutoDJSmartMixAdapterTest, HandsOverOnTimeOffTheDecksTempo) {
+    constexpr double kRate = 1.03;
+    deck1.rateratio.set(kRate);
+    const double ownStart = ownFadeStart(TransitionMode::FullIntroOutro);
+    makeAdapter();
+    deck1.rateratio.set(kRate);
+    startSmartMix();
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    const double fadeSecond = ownStart * kSeconds[0];
+    const auto startMs = static_cast<qint64>((fadeSecond - 100.0) * 1000.0);
+    answerPlans(QStringLiteral("real-beatmatch.json"), [startMs](QJsonObject* pPlan) {
+        pPlan->insert(QStringLiteral("outgoingCueMs"), startMs);
+    });
+    ASSERT_TRUE(waitFor([this] { return m_pPlans->cachedPlans() == 2; }));
+    QCoreApplication::processEvents();
+
+    const auto handover = playDeck1Until([this] { return fading(); });
+    ASSERT_TRUE(handover.has_value());
+    // The director's preparation and margin, in the track's seconds
+    const double leadTrackSeconds = (crate::SmartMixDirector::kPrepareLeadMs / 1000.0 +
+                                            crate::AutoDJSmartMixAdapter::kLeadMarginSeconds) *
+            kRate;
+    EXPECT_NEAR(*handover,
+            (static_cast<double>(startMs) / 1000.0 - leadTrackSeconds) / kSeconds[0],
+            kStep + 1e-9);
+    EXPECT_EQ(crate::SmartMixDirector::State::Armed, director()->state());
+    play((static_cast<double>(startMs) - deck1.playposition.get() * kSeconds[0] * 1000.0) /
+                    kRate +
+            2 * kTickMs);
+    ASSERT_EQ(crate::SmartMixDirector::State::Running, director()->state());
+    EXPECT_LT(director()->report().lateMs, 2 * kTickMs);
+}
+
+// STEM-G2 finding 1: with the decks' stem evidence, the handover is placed
+// for the plan the refinement will play, when it mixes earlier than the
+// server's: its start is then met on time, not jumped to.
+TEST_F(AutoDJSmartMixAdapterTest, PlacesTheHandoverForTheRefinedPlan) {
+    crate::StemEvidenceStore::Options evidence;
+    evidence.stemsKey = [](const TrackPointer& pTrack) {
+        return pTrack->getLocation();
+    };
+    evidence.analyze = [this](const TrackPointer& pTrack) {
+        const int index = static_cast<int>(m_crateFiles.indexOf(pTrack->getLocation()));
+        const qint64 durationMs = std::llround(kSeconds[std::max(0, index)] * 1000.0);
+        const int windows = static_cast<int>(durationMs / crate::StemAnalysis::kHopMs) + 1;
+        crate::StemAnalysis analysis;
+        analysis.durationMs = durationMs;
+        analysis.levels = {QByteArray(windows, static_cast<char>(200)),
+                QByteArray(windows, 0),
+                QByteArray(windows, 0),
+                QByteArray(windows, static_cast<char>(200))};
+        if (index == 0) {
+            // The outgoing vocals come in at 3:00
+            for (int window = 0; window < 180000 / crate::StemAnalysis::kHopMs; ++window) {
+                analysis.levels[3][window] = 0;
+            }
+        }
+        return std::optional<crate::StemAnalysis>(analysis);
+    };
+    crate::StemEvidenceStore store(evidence);
+    m_pStemEvidence = &store;
+    makeAdapter();
+    startSmartMix();
+    ASSERT_TRUE(waitFor([this] { return !planRequests().isEmpty(); }));
+    // The crossfade menu of real-v3-menu-response.json on these decks: the
+    // server's pick mixes from 3:05.974, its second option from 2:50.490
+    const QJsonObject menu = fixture(QStringLiteral("real-v3-menu-response.json"))
+                                     .value(QStringLiteral("plans"))
+                                     .toArray()
+                                     .at(1)
+                                     .toObject();
+    answerPlans(QStringLiteral("real-v3-menu-response.json"), [&menu](QJsonObject* pPlan) {
+        *pPlan = menu;
+        QJsonArray candidates = pPlan->value(QStringLiteral("candidates")).toArray();
+        for (qsizetype i = 0; i < candidates.size(); ++i) {
+            QJsonObject candidate = candidates.at(i).toObject();
+            QJsonObject plan = candidate.value(QStringLiteral("plan")).toObject();
+            plan.insert(QStringLiteral("outgoingTrackEntityUid"), kUids[0]);
+            plan.insert(QStringLiteral("incomingTrackEntityUid"), kUids[1]);
+            candidate.insert(QStringLiteral("plan"), plan);
+            candidates.replace(i, candidate);
+        }
+        pPlan->insert(QStringLiteral("candidates"), candidates);
+    });
+    ASSERT_TRUE(waitFor([this] { return m_pPlans->cachedPlans() >= 1; }));
+    QSignalSpy ready(&store, &crate::StemEvidenceStore::ready);
+    constexpr double kFadeSecond = 410.0;
+    const double extraSeconds = crate::SmartMixDirector::kPrepareLeadMs / 1000.0 +
+            crate::AutoDJSmartMixAdapter::kLeadMarginSeconds;
+    // Without the evidence yet: the server's plan
+    EXPECT_NEAR(kFadeSecond - 185.974 + extraSeconds,
+            m_pAdapter->transitionLeadSeconds(pProcessor.data(), kDeck1, kDeck2, kFadeSecond),
+            1e-6);
+    ASSERT_TRUE(waitFor([&ready] { return ready.size() >= 2; }));
+    // With it: the refinement's earlier start
+    EXPECT_NEAR(kFadeSecond - 170.490 + extraSeconds,
+            m_pAdapter->transitionLeadSeconds(pProcessor.data(), kDeck1, kDeck2, kFadeSecond),
+            1e-6);
+    m_pAdapter.reset();
+    m_pStemEvidence = nullptr;
 }
 
 // No plan within the director's 3 s: it hands the transition back and Auto DJ

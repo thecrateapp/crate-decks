@@ -115,6 +115,23 @@ double swapProgress(double progress, double centreProgress) {
     return 0.0;
 }
 
+double fullLevelStart(bool djBlendCurve) {
+    // The incoming gain only rises: bisection, as the server's
+    // _full_level_window()
+    constexpr double kFullLevelGain = 0.5;
+    double low = 0.0;
+    double high = 1.0;
+    for (int i = 0; i < 60; ++i) {
+        const double middle = (low + high) / 2.0;
+        if (equalPower(crossfade(middle, djBlendCurve)).incoming >= kFullLevelGain) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    return high;
+}
+
 double bassCutDb(Role role, double progress, double handoffProgress) {
     const double swapped = swapProgress(progress, handoffProgress);
     return role == Role::Incoming ? kBassCutDb * (1.0 - swapped) : kBassCutDb * swapped;

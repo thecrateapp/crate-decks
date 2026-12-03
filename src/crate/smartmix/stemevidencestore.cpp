@@ -145,7 +145,8 @@ std::optional<LocalRefiner::Result> StemEvidenceStore::refine(const TransitionPl
         qint64 outgoingDurationMs,
         const TrackPointer& pIncoming,
         qint64 incomingDurationMs,
-        bool stemActions) {
+        bool stemActions,
+        std::optional<qint64> earliestStartMs) {
     if (plan.candidates.empty()) {
         // Nothing to choose from: its evidence is not even needed
         return std::nullopt;
@@ -158,6 +159,7 @@ std::optional<LocalRefiner::Result> StemEvidenceStore::refine(const TransitionPl
     input.outgoing = evidence(pOutgoing);
     input.incoming = evidence(pIncoming);
     input.stemActions = stemActions;
+    input.earliestStartMs = earliestStartMs;
     if (!input.outgoing || !input.incoming) {
         return std::nullopt;
     }

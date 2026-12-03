@@ -65,7 +65,7 @@ The server side of the contract is documented in the Crate repository, in [`docs
 
 CI builds and tests Decks on Linux (Ubuntu 24.04, and the AppImage on Ubuntu 22.04), and builds, installs and starts the macOS and Windows packages on GitHub's runners, next to an installed Mixxx whose settings must stay untouched.
 Only Linux is used day to day; macOS and Windows are verified by CI alone so far.
-Separating stems on your machine needs ONNX Runtime, which the packages do not include yet: build from source with `-DONNXRUNTIME_ROOT` (see [Build requirements](#build-requirements)).
+Stem separation runs on ONNX Runtime, included in the packages; on macOS it needs macOS 14 (Apple silicon) or 13.4 (Intel).
 
 ## Features
 
@@ -111,9 +111,10 @@ Separating stems on your machine needs ONNX Runtime, which the packages do not i
 
 ### Stems
 
-- **Separation on your machine** with `htdemucs` (ONNX Runtime, on the GPU when it can, otherwise the CPU), waiting until no deck plays unless you allow it at the lowest priority, with the model downloaded and verified on first use. It needs a build with ONNX Runtime (see [Platforms](#platforms)).
+- **Separation on your machine** with `htdemucs` (ONNX Runtime, included in the packages), waiting until no deck plays unless you allow it at the lowest priority; the model is downloaded and verified on first use. It runs on the CPU, and on the GPU with CoreML (macOS), DirectML (Windows, downloaded after a question) or CUDA (Linux, with the system's CUDA 13 and cuDNN 9; ONNX Runtime's CUDA library, about 230 MB, downloads by itself).
 - **Stem files shared with the server**, so a track separated once is not separated again.
-- Playing stems in the decks and stem actions in Smart Mix transitions are on the [roadmap](#roadmap).
+- **Stems in the decks:** a deck with separated stems plays them, bit for bit the original when none is touched, with a volume, mute and level per stem.
+- **Smart Mix refinement:** Decks refines Crate's plans with what it measures in both tracks' stems (vocal and bass overlap), within the server's limits. Stem actions during transitions are implemented but off by default.
 
 ### The CrateDecks skin and instrument widgets
 
@@ -131,7 +132,7 @@ Separating stems on your machine needs ONNX Runtime, which the packages do not i
 
 Planned, **not done**:
 
-- **Stems in the decks:** stem playback and stem actions in Smart Mix transitions; then local refinement of the plans.
+- **Stem actions in Smart Mix transitions** on by default, once muting a stem no longer deepens the loudness dip.
 - **Signed packages** for macOS and Windows, and a Flatpak with the same app id.
 - **A QML interface**, after the first release and only if it earns its place.
 
@@ -144,7 +145,7 @@ The full plans are in [`docs/plans/`](docs/plans/), in Spanish and English.
 - CMake 3.22 or later and Ninja.
 - A C++20 compiler; CI uses GCC on Ubuntu 24.04.
 - Qt 6 (6.2 or later); CI builds with Ubuntu 24.04's Qt 6.4.
-- Optional: an [ONNX Runtime](https://onnxruntime.ai) release package for the stems runtime, passed with `-DONNXRUNTIME_ROOT=<path>`.
+- Optional: an [ONNX Runtime](https://onnxruntime.ai) release package for stem separation, passed with `-DONNXRUNTIME_ROOT=<path>` (the release packages include it).
 
 The setup scripts install every dependency (they use `sudo`):
 

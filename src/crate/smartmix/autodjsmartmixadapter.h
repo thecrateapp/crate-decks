@@ -16,6 +16,7 @@
 
 #include "crate/cache/audiocache.h"
 #include "crate/client/cratecapabilities.h"
+#include "crate/smartmix/localrefiner.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/sethistory.h"
 #include "crate/smartmix/smartmixdirector.h"
@@ -93,7 +94,8 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     static constexpr double kLeadMarginSeconds = 2.0;
 
     /// The lead `plan` needs on tracks of these durations when Auto DJ's own
-    /// fade begins at `fadeBeginSecond`: from its start
+    /// fade begins at `fadeBeginSecond` (Auto DJ's seconds: the outgoing
+    /// track's over `outgoingRate`, the deck's tempo): from its start
     /// (SmartMixDirector::startAtMs() of the entry it would play) less the
     /// director's kPrepareLeadMs and kLeadMarginSeconds, within
     /// [kMinLeadSeconds, kMaxLeadSeconds]. kMinLeadSeconds for a plan it
@@ -101,7 +103,8 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     static double leadSecondsFor(const TransitionPlan& plan,
             qint64 outgoingDurationMs,
             qint64 incomingDurationMs,
-            double fadeBeginSecond);
+            double fadeBeginSecond,
+            double outgoingRate = 1.0);
 
     struct Options {
         /// Auto DJ's mode and transition time.
@@ -189,6 +192,11 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     /// The local refinement of the armed transition's plan, while it may
     /// still change.
     void refineArmed();
+    /// LocalRefiner on the server's plan of the tracks on these decks, with
+    /// their stem evidence, leaving out options the director could no
+    /// longer start on time; none without evidence yet.
+    std::optional<LocalRefiner::Result> refineFor(
+            const QString& fromGroup, const QString& toGroup, const TransitionPlan& server) const;
     void onDirectorStateChanged(SmartMixDirector::State state);
     bool autoDjInSmartMix() const;
     /// Auto DJ's two decks: the first left one and the first right one.

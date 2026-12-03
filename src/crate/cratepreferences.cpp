@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "crate/system/gpus.h"
+#include "engine/engine.h"
 #include "moc_cratepreferences.cpp"
 
 namespace crate {
@@ -23,6 +24,7 @@ constexpr const char* kStemsFineTuned = "StemsFineTuned";
 constexpr const char* kSeparateWhilePlaying = "SeparateWhilePlaying";
 constexpr const char* kGainFromLufs = "GainFromLufs";
 constexpr const char* kSmartMixKeylock = "SmartMixKeylock";
+constexpr const char* kSmartMixStemActions = "SmartMixStemActions";
 // In seconds, as Auto DJ's own transition time ([Auto DJ],Transition)
 constexpr const char* kSmartMixAssistTransition = "SmartMixAssistTransition";
 constexpr const char* kHistoryMinimumSeconds = "HistoryMinimumSeconds";
@@ -148,6 +150,18 @@ void CratePreferences::setSmartMixKeylock(bool enabled) {
     if (setFlag(kSmartMixKeylock, enabled, true)) {
         emit smartMixKeylockChanged(enabled);
     }
+}
+
+bool CratePreferences::smartMixStemActions() const {
+    return flag(kSmartMixStemActions, false);
+}
+
+void CratePreferences::setSmartMixStemActions(bool enabled) {
+    setFlag(kSmartMixStemActions, enabled, false);
+}
+
+bool CratePreferences::deckTakesStemActions(int stemCount) const {
+    return stemCount >= mixxx::kMaxSupportedStems && smartMixStemActions();
 }
 
 int CratePreferences::historyMinimumSeconds() const {

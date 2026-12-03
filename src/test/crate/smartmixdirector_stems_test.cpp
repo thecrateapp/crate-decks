@@ -282,11 +282,16 @@ TEST_F(CrateSmartMixDirectorStemsTest, RampsStemVolumeWithinTheOverlap) {
     m_runStartMs = m_pEnvironment->now;
     const double handoff = plan.handoffProgress;
 
-    // The outgoing vocals go first, along the start of the overlap
-    runUntilProgress(0.03);
+    // The outgoing vocals stay until both decks reach full level, where they
+    // would collide, and are gone by then (STEM-G2: muted from the start of
+    // the overlap, they deepened the loudness dip)
+    const double fullLevel = crate::curves::fullLevelStart(false);
+    runUntilProgress(fullLevel - crate::curves::kBassSwapFraction - 0.02);
+    EXPECT_EQ(1.0, volume(kDeck1, kVocals));
+    runUntilProgress(fullLevel - crate::curves::kBassSwapFraction / 2.0);
     EXPECT_GT(volume(kDeck1, kVocals), 0.0);
     EXPECT_LT(volume(kDeck1, kVocals), 1.0);
-    runUntilProgress(0.2);
+    runUntilProgress(fullLevel + 0.01);
     EXPECT_EQ(0.0, volume(kDeck1, kVocals));
     EXPECT_EQ(1.0, volume(kDeck1, kDrums));
     EXPECT_EQ(1.0, volume(kDeck1, kOther));
@@ -332,7 +337,7 @@ TEST_F(CrateSmartMixDirectorStemsTest, RestoresStemsWhenATransitionIsCancelled) 
     setVolume(kDeck2, kVocals, 0.7);
     setVolume(kDeck2, kOther, 0.6);
     armAndStart(plan);
-    runUntilProgress(0.3);
+    runUntilProgress(0.4);
     ASSERT_EQ(0.0, volume(kDeck1, kVocals));
     ASSERT_EQ(0.0, volume(kDeck2, kOther));
 

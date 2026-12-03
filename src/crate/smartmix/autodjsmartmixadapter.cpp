@@ -57,6 +57,18 @@ qint64 deckDurationMs(const QString& group) {
             std::llround(deckControl(group, QStringLiteral("duration")).value_or(0.0) * 1000.0));
 }
 
+/// The deck's tempo against its track's: Auto DJ's seconds are the track's
+/// over it.
+double deckRate(const QString& group) {
+    const double rate = deckControl(group, QStringLiteral("rate_ratio")).value_or(1.0);
+    return rate > 0.0 ? rate : 1.0;
+}
+
+double deckPositionMs(const QString& group) {
+    return deckControl(group, QStringLiteral("playposition")).value_or(0.0) *
+            static_cast<double>(deckDurationMs(group));
+}
+
 } // namespace
 
 bool smartMixOffered(const QList<QByteArray>& capabilitiesJsons) {
@@ -104,11 +116,14 @@ AutoDJSmartMixAdapter::AutoDJSmartMixAdapter(Options options, QObject* pParent)
             this,
             &AutoDJSmartMixAdapter::onDirectorStateChanged);
     if (m_options.pStemEvidence) {
-        // The evidence of a deck's track came: the armed plan may be refined
-        connect(m_options.pStemEvidence,
-                &StemEvidenceStore::ready,
-                this,
-                &AutoDJSmartMixAdapter::refineArmed);
+        // The evidence of a deck's track came: the armed plan may be refined,
+        // and a handover not made yet is placed again for the refined plan
+        connect(m_options.pStemEvidence, &StemEvidenceStore::ready, this, [this] {
+            refineArmed();
+            if (m_pProcessor && !m_pDirector->isActive()) {
+                m_pProcessor->transitionLeadChanged();
+            }
+        });
     }
     if (PlaylistDAO* pDao = m_options.pPlaylistDao) {
         connect(pDao, &PlaylistDAO::tracksAdded, this, &AutoDJSmartMixAdapter::scheduleRefresh);
@@ -283,15 +298,19 @@ bool AutoDJSmartMixAdapter::startTransition(AutoDJProcessor* pProcessor,
 double AutoDJSmartMixAdapter::leadSecondsFor(const TransitionPlan& plan,
         qint64 outgoingDurationMs,
         qint64 incomingDurationMs,
-        double fadeBeginSecond) {
+        double fadeBeginSecond,
+        double outgoingRate) {
     const std::optional<TransitionPlan> playable =
             plan.playable(outgoingDurationMs, incomingDurationMs);
     if (!playable || !util_isfinite(fadeBeginSecond)) {
         return kMinLeadSeconds;
     }
+    // Auto DJ's seconds are the deck's real time: the track's over its rate
+    // (STEM-G2 finding 2)
+    const double rate = outgoingRate > 0.0 ? outgoingRate : 1.0;
     const double startSecond =
             SmartMixDirector::startAtMs(*playable, static_cast<double>(outgoingDurationMs)) /
-            1000.0;
+            1000.0 / rate;
     const double needed = fadeBeginSecond - startSecond +
             SmartMixDirector::kPrepareLeadMs / 1000.0 + kLeadMarginSeconds;
     return std::clamp(needed, kMinLeadSeconds, kMaxLeadSeconds);
@@ -323,8 +342,20 @@ double AutoDJSmartMixAdapter::transitionLeadSeconds(AutoDJProcessor* pProcessor,
     if (!plan) {
         return kMinLeadSeconds;
     }
-    const double lead = leadSecondsFor(
-            *plan, deckDurationMs(fromGroup), deckDurationMs(toGroup), fadeBeginSecond);
+    const double rate = deckRate(fromGroup);
+    double lead = leadSecondsFor(
+            *plan, deckDurationMs(fromGroup), deckDurationMs(toGroup), fadeBeginSecond, rate);
+    if (const auto refinement = refineFor(fromGroup, toGroup, *plan);
+            refinement && refinement->refined) {
+        // The refined plan may mix earlier than the server's: the handover
+        // is placed for it, so its start is met on time (STEM-G2 finding 1)
+        lead = std::max(lead,
+                leadSecondsFor(refinement->plan,
+                        deckDurationMs(fromGroup),
+                        deckDurationMs(toGroup),
+                        fadeBeginSecond,
+                        rate));
+    }
     kLogger.info() << "Handover lead" << lead << "s for" << fromGroup << "->" << toGroup
                    << "(Auto DJ's fade at" << fadeBeginSecond << "s)";
     return lead;
@@ -378,19 +409,7 @@ void AutoDJSmartMixAdapter::refineArmed() {
             m_pDirector->plan()->source != TransitionPlan::Source::Server) {
         return;
     }
-    const TrackPointer pOutgoing = trackOn(m_fromGroup);
-    const TrackPointer pIncoming = trackOn(m_toGroup);
-    if (!pOutgoing || !pIncoming) {
-        return;
-    }
-    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(m_fromGroup) &&
-            m_options.deckPlaysStems(m_toGroup);
-    const auto result = m_options.pStemEvidence->refine(*m_serverPlan,
-            pOutgoing,
-            deckDurationMs(m_fromGroup),
-            pIncoming,
-            deckDurationMs(m_toGroup),
-            stems);
+    const auto result = refineFor(m_fromGroup, m_toGroup, *m_serverPlan);
     if (!result || !result->refined) {
         return;
     }
@@ -398,6 +417,30 @@ void AutoDJSmartMixAdapter::refineArmed() {
         kLogger.info() << "Local refinement:" << result->changes.join(QStringLiteral(", "))
                        << "- score" << result->serverScore << "->" << result->score;
     }
+}
+
+std::optional<LocalRefiner::Result> AutoDJSmartMixAdapter::refineFor(
+        const QString& fromGroup, const QString& toGroup, const TransitionPlan& server) const {
+    if (!m_options.pStemEvidence) {
+        return std::nullopt;
+    }
+    const TrackPointer pOutgoing = trackOn(fromGroup);
+    const TrackPointer pIncoming = trackOn(toGroup);
+    if (!pOutgoing || !pIncoming) {
+        return std::nullopt;
+    }
+    const bool stems = m_options.deckPlaysStems && m_options.deckPlaysStems(fromGroup) &&
+            m_options.deckPlaysStems(toGroup);
+    // No option the director could no longer start on time
+    const auto earliestStartMs = static_cast<qint64>(std::llround(deckPositionMs(fromGroup) +
+            SmartMixDirector::kMinRefinementLeadMs * deckRate(fromGroup)));
+    return m_options.pStemEvidence->refine(server,
+            pOutgoing,
+            deckDurationMs(fromGroup),
+            pIncoming,
+            deckDurationMs(toGroup),
+            stems,
+            earliestStartMs);
 }
 
 void AutoDJSmartMixAdapter::onDirectorStateChanged(SmartMixDirector::State state) {

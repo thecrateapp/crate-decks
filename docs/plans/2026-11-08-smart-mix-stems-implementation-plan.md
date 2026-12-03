@@ -3,17 +3,20 @@
 > **For agents:** execute the phases in order. Each PR starts with the failing tests it names. Do not pass a gate (STEM-G0, G1, G2) without Diego's explicit approval. If the code does not match this plan (paths, APIs), stop, report and propose the change to the plan.
 
 **Goal:** stems for Smart Mix in two places.
+
 - On the server, for the tracks of Smart Mix playlists (playlists their owner marks for Smart Mix).
 - In Crate Decks, on the local GPU, with stems playback and local plan refinement.
 
 Both producers share the `stem-analysis/1` format.
 
 **Architecture:**
+
 - Separation produces small per-stem level curves (and optional drum-stem beats), stored per track and producer in the server.
 - The server derives a per-phrase stems layer that `smart-mix-v3` scores with.
 - Crate Decks separates with ONNX Runtime, plays stems from a lossless sidecar beside the original, and refines the server's candidate menu locally.
 
 **Tech stack:**
+
 - Server: Python 3.13, FastAPI, PostgreSQL, Dramatiq `heavy` queue, PyTorch CPU and Demucs v4 in the analysis worker.
 - Client: C++20 and Qt 6 in the Mixxx fork, ONNX Runtime (CUDA, DirectML, CoreML, WebGPU, CPU), FLAC sidecars, libav for the optional NI STEM export.
 
@@ -77,6 +80,7 @@ flowchart TD
 ```
 
 **Dependencies on Crate Decks phases.**
+
 - ST4 and the separation core of ST5 are standalone modules with their own tests. They can be built while Decks F2–F4 progress.
 - Integrating them with the cache needs F4, and ST6–ST7 need F6.
 - ST7 replaces F6b (STEM-D11).
@@ -86,6 +90,7 @@ flowchart TD
 ## ST0 · Spike (local, throwaway code)
 
 **Questions:**
+
 1. **Speed of `htdemucs` and `htdemucs_ft`** per 5-minute track:
    - on the development GPU (RTX 4060 Laptop);
    - on CPU limited to 8 threads, as a proxy for the server's i7-7700. Extrapolate to a 50-track playlist.
@@ -108,13 +113,14 @@ flowchart TD
 ### ST1.PR1 · Format and storage
 
 | File | Content |
-|---|---|
+| --- | --- |
 | `app/crate/smart_mix/stems.py` | Model `StemAnalysis` (Pydantic, `extra="forbid"`) for `stem-analysis/1`; `encode_levels(rms_db: np.ndarray) -> bytes`; `choose_analysis(rows, *, source_revision: str) -> StemAnalysis \| None` (STEM-D4 precedence); `stem_phrase_layer(profile: TrackMixProfile, analysis: StemAnalysis) -> StemsLayer \| None` |
 | `app/crate/db/migrations/versions/<next>_smart_mix_stems.py` and `app/crate/db/schema_sections/smart_mix_stems_v<next>.py` | Table `track_stem_signals` (§5 of the design), unique on `(track_id, producer_kind)`, `ON DELETE CASCADE` from `library_tracks` |
 | `app/crate/db/orm/smart_mix.py` | ORM row |
 | `app/crate/db/repositories/smart_mix_stems.py` | `upsert_stem_analysis(track_id: int, analysis: StemAnalysis, *, producer_kind: Literal["server","decks"], contributed_by: int \| None = None, session=None) -> Literal["stored","replaced","kept_stronger"]`; `get_stem_analyses(track_ids: Sequence[int], *, session=None) -> dict[int, list[StemAnalysis]]` |
 
 **Tests:**
+
 - `test_smart_mix_stems_model.py`:
   - `rejects unknown schema`;
   - `rejects sources other than the four`;
@@ -132,6 +138,7 @@ flowchart TD
 ### ST1.PR2 · API, permission and capability
 
 **Files:**
+
 - `app/crate/api/decks_stems.py`: `GET` and `PUT /api/decks/tracks/{uid}/stem-analysis`.
 - The permission catalogue: `smart_mix.stems.contribute`, granted to admins by default.
 - The profile serialization: optional `stems` layer.
@@ -139,6 +146,7 @@ flowchart TD
 - The regenerated OpenAPI documents.
 
 **Tests:**
+
 - `test_decks_stem_analysis_api.py`:
   - `put requires the contribute permission`;
   - `put rejects a source revision that is not current`;
@@ -156,6 +164,7 @@ flowchart TD
 ### ST2.PR1 · Smart Mix playlists
 
 **Files:**
+
 - Migration and schema section: tables `smart_mix_playlists` and `track_stem_jobs` (§5 of the design), plus the per-user revision sequence.
 - `app/crate/db/orm/smart_mix.py`: ORM rows.
 - `app/crate/db/repositories/smart_mix_playlists.py`:
@@ -173,6 +182,7 @@ flowchart TD
 - OpenAPI regenerated; docs in `docs/technical/`.
 
 **Tests:**
+
 - `test_smart_mix_playlists_repository.py`:
   - `only the owner turns a playlist on`;
   - `caps at 300 tracks per playlist by default`;
@@ -192,6 +202,7 @@ flowchart TD
 ### ST2.PR2 · Separation in the analysis worker (ONNX Runtime CPU)
 
 **Files:**
+
 - `app/requirements.txt`: pinned `onnxruntime` (CPU build). No PyTorch for separation.
 - A model stage in `app/Dockerfile` that downloads the `htdemucs` ONNX export from the Crate Decks release `models-htdemucs-onnx-1` (ST4.PR2) with a pinned SHA-256, like `beat-this-weights`.
 - `app/crate/smart_mix/separation.py`:
@@ -203,6 +214,7 @@ flowchart TD
 - Separator identifier: `htdemucs-onnx-1`, the same string Decks uses for the same graph.
 
 **Tests:**
+
 - `test_smart_mix_separation.py` with an injected fake graph:
   - `levels follow each stem`;
   - `overlap-add with an identity graph reconstructs the input`;
@@ -214,6 +226,7 @@ flowchart TD
 ### ST2.PR3 · Task, stem files and quota
 
 **Files:**
+
 - Migration: table `track_stem_files`.
 - `app/crate/worker_handlers/smart_mix_stems.py`: `analyze_playlist_stems`, which claims `track_stem_jobs` rows. It is registered in `TASK_POOL_CONFIG` on `heavy`, with a priority above `backfill_smart_mix_profiles`.
 - `app/crate/smart_mix/stem_files.py`:
@@ -222,6 +235,7 @@ flowchart TD
 - `GET /api/decks/tracks/{uid}/stems` with Range support.
 
 **Tests:**
+
 - `test_analyze_playlist_stems.py`:
   - `claims pending jobs and marks them ready or failed with attempts`;
   - `playlist work runs before the backfill coordinator`;
@@ -267,6 +281,7 @@ flowchart TD
 ### ST3.PR1 · Scoring with stems
 
 **Files:**
+
 - `app/crate/smart_mix/candidates.py` gains score terms used only when both profiles have a stems layer:
   - `stem_vocal_overlap_ms`;
   - `stem_bass_overlap_ms`;
@@ -277,6 +292,7 @@ flowchart TD
 - Calibrate the presence cuts of the design (§5) on the evaluation set (below) before fixing them.
 
 **Tests:**
+
 - `test_candidates_stems.py`:
   - `identical candidates and scores without stems` (golden);
   - `prefers an overlap where the stem vocals do not collide`;
@@ -339,6 +355,7 @@ Diego: "los stems que vayan solo si el cliente es Decks" (STEM-D5). Listen's `li
 ### ST4.PR1 · Runtime
 
 **Files:**
+
 - `CMakeLists.txt`: option `CRATE_INFERENCE`, on when ONNX Runtime is found and off otherwise; `ONNXRUNTIME_ROOT` points at a release package for development. Listed in `CRATE_PATCHES.md`.
 - `src/crate/inference/inferenceruntime.{h,cpp}`:
   - `crate::InferenceRuntime::availableProviders() -> QList<Provider>`, detected at runtime;
@@ -347,6 +364,7 @@ Diego: "los stems que vayan solo si el cliente es Decks" (STEM-D5). Listen's `li
   - session options from ST0: `enable_mem_pattern=false` on GPU, intra-op threads from the preference.
 
 **Tests:**
+
 - `src/test/crate/inferenceruntime_test.cpp`:
   - `runs a tiny ONNX fixture on CPU`;
   - `falls back to CPU when the preferred provider is missing`;
@@ -382,6 +400,7 @@ Decided by Diego on 2026-11-30: the first release ships stems complete, so local
 - **Proof in CI.** `--smoke-test` grows `--smoke-test-stems <model> --smoke-test-stems-audio <file>` (`src/crate/stems/stemsmoketest.{h,cpp}`): once the window is up, the installed package separates `src/test/stems/stem01/sin_mainmix.wav` (5 s) with the htdemucs model of `models-htdemucs-onnx-1` (`tools/crate-stems/fetch_model.py`, URL and hash from `ModelStore::builtInManifest()`) on the CPU, prints the ONNX Runtime it loaded and every provider's status, and exits with 4 if the stems are missing, not finite or silent. Every package job runs it on the installed package and checks that the library is the bundled one (and, on macOS, that CoreML is available). A build without ONNX Runtime rejects the option, and each package job checks `CRATE_INFERENCE=ON` after configuring.
 
 **Tests:**
+
 - `inferenceruntime_test.cpp`: `loads ONNX Runtime at run time`, `looks for the bundled library before the build one`, `reports a library that does not load`.
 - `appstemseparator_test.cpp`: `offers nothing when ONNX Runtime does not load`.
 - `stemsmoketest_test.cpp`: the stems checks (complete, finite, not silent) and a smoke separation with a mock model.
@@ -425,6 +444,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 ### ST5.PR2 · Files, analysis, sync and scheduling
 
 **Files:**
+
 - `src/crate/stems/stemsidecar.{h,cpp}`: the lossless sidecar of STEM-D9.
   - It resamples drums, bass and vocals back to the original's rate, quantises them, and writes `other` as the integer residual against Decks' decode of the original.
   - It writes an 8-channel FLAC (drums, bass, other, vocals) with the sample rate, frame count and PCM fingerprint of that decode.
@@ -441,6 +461,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 - `DlgPrefCrate`: provider, model and "separate while playing".
 
 **Tests:**
+
 - `stemanalyzer_test.cpp`: `matches the server fixture byte for byte`.
 - `stemsidecar_test.cpp`:
   - `stems add up to the original exactly`;
@@ -463,6 +484,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 ### ST6.PR1 · Sidecar playback
 
 **Files:**
+
 - Turn `__STEM__` on for `CRATE` builds.
 - `src/crate/stems/sidecarsource.{h,cpp}`: an `AudioSource` that serves the sidecar's 8 channels for a track whose sidecar is valid.
 - Patches to Mixxx files (STEM-D9), each listed in `CRATE_PATCHES.md` and §5.2 of the Crate Decks design:
@@ -475,6 +497,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
   - **Found in ST6.PR1:** Mixxx at `bc49961` already has it. `EngineDeck` computes `[ChannelN_StemM],vu_meter` (with `_left`, `_right` and the peak indicators) after each stem's gain, like the channel VU. The rails and chips use it. The only engine patch is in `enginedeck.cpp`: the stems buffer is allocated when the deck is created, not on the engine thread at the first stem buffer.
 
 **Tests:**
+
 - `sidecarplayback_test.cpp`:
   - `a deck with no stem touched plays the original within -120 dBFS`;
   - `an invalid sidecar falls back to the original`;
@@ -504,6 +527,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 ## ST7 · Crate Decks: local refinement
 
 **Files:**
+
 - `src/crate/smartmix/localrefiner.{h,cpp}`: `crate::LocalRefiner`.
   - It scores the server menu with local stem evidence (measured vocal and bass overlap).
   - It picks a candidate, discrete adjustments and stem actions.
@@ -513,6 +537,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 - `transition_source = "decks_local"` in play events (S6).
 
 **Tests:**
+
 - `localrefiner_test.cpp`:
   - `prefers a candidate whose stem vocals do not collide`;
   - `keeps the server plan when no candidate scores better`.
@@ -533,6 +558,7 @@ Decided by Diego on 2026-11-30. The packages bundle ONNX Runtime (MIT) only: CPU
 - **Tests:** `localrefiner_test.cpp` (8), `planvalidator_test.cpp` (5), `smartmixdirector_refinement_test.cpp` (4), `stemevidencestore_test.cpp` (3), `CrateSmartMixAssistTest.ShowsALocalRefinementOfThePlan`, `HistoryReporterTest.SendsTheTransitionSourceOfASmartMixEntry` and `CrateTransitionPlanTest.ReadsPhraseLengthsShortestFirst`.
 
 **Where the code differs from this plan (for Diego):**
+
 - **Phrase shifts** (SM3-D1, −1/0/+1) are not made locally: neither the plan nor Decks' `MixProfile` carries phrase boundaries. The menu already spans the neighbouring phrases (its entries differ in `outgoingPhrase` and `incomingPhrase`), so choosing an entry is the shift. Proposal: keep it so; if explicit shifts are wanted, the server adds each candidate's phrase spans to `candidates`.
 - **Length steps** keep the server's alignment, harmonic, stability and position of the original length; STEM-G2 measures whether that approximation holds (measurement plan, question 4).
 - **`transition_source` is not stored:** the server accepts the field and drops it since the AI refinement went (`test_play_event_ignores_transition_source` in the monorepo). Storing `decks_local` is a server change outside S1–S7. Proposal: add it to S6 (an optional `transition_source` of `deterministic` or `decks_local` stored with the play event) in the next server release.
@@ -542,3 +568,11 @@ TEST_GAP: whether the refinement sounds better is STEM-G2's question, on rendere
 **Gate STEM-G2 (Diego):** stems playback and local refinement in a real set, with a real DJ setup.
 
 **Decided (Diego, 2026-11-10):** Diego has no DJ gear, so the real set is replaced by automatic metrics on rendered transitions, as in SM5: beat phase in the overlap (Beat This!), voice on voice (YAMNet) and EBU R128 level jumps, plus the deviation CSVs. Transitions are rendered offline with and without stems and local refinement over the same pairs, and Diego approves the gate on the report. The agent still stops at it.
+
+**Measured (2026-12-03), not decided:** [STEM-G2 report](2026-12-01-stem-g2-report.md). It recommends stems playback and keylock with stems on, local refinement on once its earlier-option late start is fixed, and stem actions off for now.
+
+**Decided (Diego, 2026-12-03):** stems playback on by default for tracks with a valid sidecar, length changes kept, and keylock with stems. The report's findings 1–3 are to be fixed, and the stem actions' gain compensation too; local refinement and stem actions on by default are decided again on a second round of the same measurement.
+
+**Decided (Diego, 2026-12-03), gate STEM-G2 closed:** local refinement on by default without stem actions; stem actions off by default in the first release (config preference `SmartMixStemActions`, no switch; the report's "off by default" was not yet true in code and is made so here). Stem actions stay tested for when muting no longer deepens the dip.
+
+**Second round (2026-12-03), measured:** findings 1–3 fixed and measured again (report §7). No refinement starts late, the keylock pass keeps a 2 s Armed window, and no false first-sound warning remains. It recommends local refinement on by default without stem actions, and stem actions kept off: muting the vocals only from full level did not repair the loudness dip.

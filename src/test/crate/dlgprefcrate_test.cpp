@@ -1093,6 +1093,20 @@ TEST_F(CrateAddServerFlowTest, SmartMixKeylockSwitchSetsThePreference) {
     EXPECT_TRUE(pKeylock->isChecked());
 }
 
+// STEM-G2 (Diego, 2026-12-03): the local refinement adds no stem actions
+// unless asked for, even on decks that play their stems
+TEST_F(CrateAddServerFlowTest, SmartMixStemActionsAreOffByDefault) {
+    crate::CratePreferences preferences(config());
+    EXPECT_FALSE(preferences.smartMixStemActions());
+    EXPECT_FALSE(preferences.deckTakesStemActions(4));
+
+    preferences.setSmartMixStemActions(true);
+    EXPECT_TRUE(crate::CratePreferences(config()).smartMixStemActions());
+    EXPECT_TRUE(preferences.deckTakesStemActions(4));
+    // Only a deck that plays its stems
+    EXPECT_FALSE(preferences.deckTakesStemActions(0));
+}
+
 // F9.PR4: the daily check for a new release of Decks, on by default
 TEST_F(CrateAddServerFlowTest, UpdateCheckSwitchSetsThePreference) {
     crate::DlgPrefCrate page(nullptr, m_pServers.get());

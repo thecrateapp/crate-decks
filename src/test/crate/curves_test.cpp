@@ -156,3 +156,15 @@ TEST_F(CrateCurvesTest, TempoRestoreIsAStraightLineOverFourSeconds) {
 }
 
 } // namespace
+
+// STEM-G2: the outgoing vocals are muted once both decks are at full level
+// (an equal-power gain of 0.5 or more, the server's OVERLAP_FLOOR_GAIN),
+// where they would collide; before that the outgoing deck keeps them.
+TEST_F(CrateCurvesTest, FullLevelStartsWhereTheIncomingGainReachesHalf) {
+    using namespace crate::curves;
+    EXPECT_NEAR(1.0 / 3.0, fullLevelStart(false), 1e-9);
+    const double blend = fullLevelStart(true);
+    EXPECT_NEAR(0.5, equalPower(crossfade(blend, true)).incoming, 1e-9);
+    EXPECT_LT(blend, kDjBlendEntry);
+    EXPECT_LT(equalPower(crossfade(blend - 0.01, true)).incoming, 0.5);
+}
