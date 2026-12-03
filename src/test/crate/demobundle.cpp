@@ -128,36 +128,48 @@ QJsonObject curvesJson(const DemoInput& in) {
     };
 }
 
-/// Each deck's waveform: the peak of its solo output per 10 ms bin, scaled
-/// by the deck's own maximum to 0..1.
+/// Each deck's waveform: the peak and the energy (RMS of both channels) of
+/// its solo output per 10 ms bin, both scaled by the deck's own maximum peak
+/// to 0..1.
 QJsonObject waveformJson(const DemoInput& in) {
     const qsizetype binFrames = std::max<qsizetype>(1, in.sampleRate / 100);
     QJsonArray decks[2];
+    QJsonArray energies[2];
     for (int deck = 0; deck < 2; ++deck) {
         const std::vector<float>& solo = in.solo[deck];
         const qsizetype frames = static_cast<qsizetype>(solo.size()) / 2;
         const qsizetype bins = frames / binFrames;
         std::vector<double> peaks(static_cast<std::size_t>(bins), 0.0);
+        std::vector<double> rms(static_cast<std::size_t>(bins), 0.0);
         double maxPeak = 0.0;
         for (qsizetype bin = 0; bin < bins; ++bin) {
             double peak = 0.0;
+            double squares = 0.0;
             for (qsizetype frame = bin * binFrames; frame < (bin + 1) * binFrames; ++frame) {
-                peak = std::max({peak,
-                        std::abs(static_cast<double>(solo[2 * frame])),
-                        std::abs(static_cast<double>(solo[2 * frame + 1]))});
+                const double left = static_cast<double>(solo[2 * frame]);
+                const double right = static_cast<double>(solo[2 * frame + 1]);
+                peak = std::max({peak, std::abs(left), std::abs(right)});
+                squares += left * left + right * right;
             }
             peaks[static_cast<std::size_t>(bin)] = peak;
+            rms[static_cast<std::size_t>(bin)] =
+                    std::sqrt(squares / (2.0 * static_cast<double>(binFrames)));
             maxPeak = std::max(maxPeak, peak);
         }
         const double scale = maxPeak > 0.0 ? 1.0 / maxPeak : 0.0;
         for (const double peak : peaks) {
             decks[deck].append(rounded(clamp01(peak * scale)));
         }
+        for (const double energy : rms) {
+            energies[deck].append(rounded(clamp01(energy * scale)));
+        }
     }
     return QJsonObject{
             {QStringLiteral("rateHz"), kWaveformRateHz},
             {QStringLiteral("out"), decks[0]},
             {QStringLiteral("in"), decks[1]},
+            {QStringLiteral("outRms"), energies[0]},
+            {QStringLiteral("inRms"), energies[1]},
     };
 }
 

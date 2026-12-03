@@ -49,8 +49,8 @@ struct DemoInput {
 };
 
 /// Writes `dir/demo.json` (schema decks-demo/1: the plan, the curves
-/// resampled to 30 Hz and the solo waveforms' peaks per 10 ms, all scaled to
-/// 0..1) and `dir/mix.wav` (the main output, stereo float as rendered).
+/// resampled to 30 Hz and the solo waveforms' peaks and RMS per 10 ms, all
+/// scaled to 0..1) and `dir/mix.wav` (the main output, stereo float as rendered).
 /// Returns false when a file cannot be written.
 bool writeDemoBundle(const QString& dir, const DemoInput& in);
 

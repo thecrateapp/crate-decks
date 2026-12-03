@@ -91,6 +91,30 @@ TEST(DemoBundleTest, WritesCurvesAt30HzFromTrace) {
     }
 }
 
+TEST(DemoBundleTest, WaveformEnergyPer10ms) {
+    crate::test::DemoInput in = makeInput();
+    // As in WaveformPeaksPer10ms: the RMS of both channels of each bin is
+    // peak * sqrt((1 + 1/4) / 2), on the same scale as the peaks
+    for (int bin = 0; bin < 200; ++bin) {
+        const float peak = static_cast<float>(bin + 1) / 200.0f;
+        for (int frame = bin * 441; frame < (bin + 1) * 441; ++frame) {
+            in.solo[0][2 * frame] = -peak;
+            in.solo[0][2 * frame + 1] = peak / 2.0f;
+        }
+    }
+    QTemporaryDir dir;
+    const QJsonObject json = writeAndRead(in, dir.path());
+    const QJsonObject waveform = json.value(QStringLiteral("waveform")).toObject();
+    const QJsonArray out = waveform.value(QStringLiteral("outRms")).toArray();
+    const QJsonArray incoming = waveform.value(QStringLiteral("inRms")).toArray();
+    ASSERT_EQ(200, out.size());
+    ASSERT_EQ(200, incoming.size());
+    for (int bin = 0; bin < 200; ++bin) {
+        EXPECT_NEAR((bin + 1) / 200.0 * 0.790569, out[bin].toDouble(), 0.001) << bin;
+        EXPECT_EQ(0.0, incoming[bin].toDouble()) << bin;
+    }
+}
+
 TEST(DemoBundleTest, WaveformPeaksPer10ms) {
     crate::test::DemoInput in = makeInput();
     // Each 10 ms bin of the outgoing deck has a known peak: the left channel
