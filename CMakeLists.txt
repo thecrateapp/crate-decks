@@ -5536,6 +5536,7 @@ if(CRATE)
       src/crate/library/cratesearch.cpp
       src/crate/library/cratesessionpins.cpp
       src/crate/library/cratetrackpreparer.cpp
+      src/crate/library/deckcratestate.cpp
       src/crate/recs/compatiblesmodel.cpp
       src/crate/recs/compatiblesview.cpp
       src/crate/recs/harmony.cpp
@@ -5647,6 +5648,7 @@ if(CRATE)
         src/test/crate/autodjsmartmix_test.cpp
         src/test/crate/barlines_test.cpp
         src/test/crate/autodjsmartmixlive_test.cpp
+        src/test/crate/deckcratestate_test.cpp
         src/test/crate/deckdisplaycontrols_test.cpp
         src/test/crate/decksg4render_test.cpp
         src/test/crate/cachestatusview_test.cpp

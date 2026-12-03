@@ -41,6 +41,7 @@
 #include "crate/library/cratesearch.h"
 #include "crate/library/cratesessionpins.h"
 #include "crate/library/cratetrackpreparer.h"
+#include "crate/library/deckcratestate.h"
 #include "crate/playback/progressiveplayback.h"
 #include "crate/recs/compatiblesmodel.h"
 #include "crate/recs/compatiblesview.h"
@@ -58,6 +59,7 @@
 #include "crate/smartmix/stemevidencestore.h"
 #include "crate/stems/stemjobs.h"
 #include "crate/stems/stemreload.h"
+#include "crate/ui/skin/deckdisplaycontrols.h"
 #ifdef __CRATE_INFERENCE__
 #include "crate/stems/appstemseparator.h"
 #endif
@@ -496,6 +498,7 @@ CrateServerFeature::~CrateServerFeature() {
     // Its entries leave upstream's track menus with it
     crate::ui::setTrackMenuProvider(nullptr);
     detachLiveMix();
+    m_pDeckState.reset();
     disconnect(m_selectionConnection);
     m_pCompatibles.reset();
     stopLoading();
@@ -880,6 +883,7 @@ void CrateServerFeature::startLoading() {
     // The old ones first, after a stopLoading(): the adapter is Auto DJ's
     // director while it lives, and the assistant owns its controls
     detachLiveMix();
+    m_pDeckState.reset();
     m_pAssist.reset();
     m_pSmartMix.reset();
     if (!m_pSetHistory) {
@@ -957,6 +961,7 @@ void CrateServerFeature::startLoading() {
         assist.transitionStarted = transitionStarted;
         m_pAssist = std::make_unique<SmartMixAssist>(std::move(assist));
         attachLiveMix(pPlayerInfo);
+        followDeckState(pPlayerInfo);
     }
     if (m_pAssistPanel) {
         m_pAssistPanel->setAssist(m_pAssist.get());
@@ -1184,6 +1189,51 @@ void CrateServerFeature::attachLiveMix(PlayerInfo* pPlayerInfo) {
     connect(m_pAssist->director(), &SmartMixDirector::stateChanged, pMix, &LiveMix::refresh);
     connect(m_pSmartMix.get(), &AutoDJSmartMixAdapter::refreshed, pMix, &LiveMix::refresh);
     connect(m_pSmartMix->director(), &SmartMixDirector::stateChanged, pMix, &LiveMix::refresh);
+}
+
+void CrateServerFeature::followDeckState(PlayerInfo* pPlayerInfo) {
+    DeckDisplayControls* const pControls = m_pServers ? m_pServers->deckControls() : nullptr;
+    cache::AudioCache* const pCache = m_pServers ? m_pServers->audioCache() : nullptr;
+    if (!pControls || !pCache) {
+        return;
+    }
+    library::DeckCrateState::Options options;
+    options.pPlayerInfo = pPlayerInfo;
+    options.pControls = pControls;
+    options.trackOfFile = [pServers = m_pServers](const QString& location) {
+        return pServers && pServers->audioCache()
+                ? pServers->audioCache()->trackOfFile(location)
+                : std::nullopt;
+    };
+    options.isCached = [pServers = m_pServers](const cache::TrackKey& key) {
+        return pServers && pServers->audioCache() &&
+                pServers->audioCache()->cachedPath(key.serverId, key.entityUid).has_value();
+    };
+    options.profileOf = [pServers = m_pServers](const cache::TrackKey& key,
+                                library::DeckCrateState::ProfileDone done) {
+        analysis::ProfileStore* const pStore =
+                pServers ? pServers->profileStore(key.serverId) : nullptr;
+        if (!pStore) {
+            done(std::nullopt);
+            return;
+        }
+        const QString uid = key.entityUid.toLower();
+        analysis::ProfileFetch* pFetch = pStore->get({uid});
+        connect(pFetch,
+                &analysis::ProfileFetch::finished,
+                pStore,
+                [uid, done = std::move(done)](const analysis::ProfileResults& results) {
+                    const auto it = results.profiles.constFind(uid);
+                    done(it == results.profiles.cend()
+                                    ? std::nullopt
+                                    : std::make_optional(it->profile));
+                });
+    };
+    m_pDeckState = std::make_unique<library::DeckCrateState>(std::move(options));
+    connect(pCache,
+            &cache::AudioCache::trackChanged,
+            m_pDeckState.get(),
+            &library::DeckCrateState::cacheChanged);
 }
 
 void CrateServerFeature::detachLiveMix() {

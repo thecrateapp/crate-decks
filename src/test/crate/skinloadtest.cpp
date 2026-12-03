@@ -1732,6 +1732,35 @@ TEST_F(CrateSkinLoadTest, DeckShowsBufferingAndTheDownloadedLane) {
     pPlayback->detach(group);
 }
 
+// The head says a deck's track is in Crate's cache
+TEST_F(CrateSkinLoadTest, DeckHeadSaysCached) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    const QString group = QStringLiteral("[Channel1]");
+    ControlObject::getControl(group, QStringLiteral("track_loaded"))->forceSet(1);
+    ControlObject::getControl(group, QStringLiteral("file_bpm"))->forceSet(124);
+    waitFor([] { return false; }, 100);
+    QWidget* pMeta = deckHeadMeta(decks.skin(), QStringLiteral("A"));
+    ASSERT_NE(nullptr, pMeta);
+    QWidget* pState = pMeta->parentWidget()->findChild<QWidget*>(
+            QStringLiteral("CrateDeckTrackState"));
+    ASSERT_NE(nullptr, pState);
+    EXPECT_FALSE(pState->isVisibleTo(pMeta->parentWidget()));
+    ControlObject* pCached =
+            ControlObject::getControl(group, QStringLiteral("crate_track_cached"));
+    ASSERT_NE(nullptr, pCached);
+    pCached->set(1);
+    waitFor([] { return false; }, 100);
+    EXPECT_TRUE(pState->isVisibleTo(pMeta->parentWidget()));
+    QStringList texts;
+    appendShownTexts(pState->layout(), pState, &texts);
+    EXPECT_QSTRING_EQ(QStringLiteral("Cached"), texts.join(u'|'));
+}
+
 /// The "Artist · Genre" row under the title of deck `letter`, while it shows.
 QWidget* deckArtistRow(QWidget* pSkin, const QString& letter) {
     const QList<QWidget*> rows =
@@ -2451,7 +2480,7 @@ TEST_F(CrateSkinScreenshots, Capture) {
     const QList<QSize> sizes = {QSize(1920, 1080), QSize(1366, 768)};
     for (const bool preview : {false, true}) {
         for (const char* placeholder :
-                {"show_phrase_rule", "show_track_state"}) {
+                {"show_phrase_rule"}) {
             ControlObject::set(ConfigKey("[CrateDecks]", placeholder), preview ? 1 : 0);
         }
         for (const int deckCount : {2, 4}) {
@@ -2467,7 +2496,7 @@ TEST_F(CrateSkinScreenshots, Capture) {
     }
     // The maximised library, with two and four decks
     for (const char* placeholder :
-            {"show_phrase_rule", "show_track_state"}) {
+            {"show_phrase_rule"}) {
         ControlObject::set(ConfigKey("[CrateDecks]", placeholder), 0);
     }
     ControlObject::set(ConfigKey("[Skin]", "show_maximized_library"), 1);
