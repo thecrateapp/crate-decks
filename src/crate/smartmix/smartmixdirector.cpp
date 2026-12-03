@@ -455,6 +455,15 @@ bool SmartMixDirector::refine(const TransitionPlan& plan) {
         kLogger.warning() << "Local refinement rejected:" << codes << detail;
         return false;
     }
+    // A start the outgoing deck has passed, or nearly, would start late
+    // (STEM-G2 finding 1)
+    const double leadMs =
+            (startAtMs(plan, durationMs(*m_pOutgoing)) - positionMs(*m_pOutgoing)) /
+            outgoingRate();
+    if (leadMs < kMinRefinementLeadMs) {
+        kLogger.info() << "Local refinement not taken: it starts in" << leadMs << "ms";
+        return false;
+    }
     m_plan = plan;
     m_report.candidateIndex = plan.candidateIndex;
     schedule();

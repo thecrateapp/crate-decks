@@ -314,6 +314,10 @@ std::optional<LocalRefiner::Result> LocalRefiner::refine(const Input& input) {
             const int adjustments = adjustment.isEmpty() ? 0 : 1;
             for (const TransitionPlan::StemActions& actions :
                     actionsFor(variant, input.stemActions)) {
+                if (input.earliestStartMs && variant.outgoingCueMs < *input.earliestStartMs) {
+                    // The director could no longer start it on time
+                    continue;
+                }
                 TransitionPlan option = variant;
                 option.stemActions = actions;
                 if (!PlanValidator::accepts(

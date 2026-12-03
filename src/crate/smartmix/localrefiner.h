@@ -136,6 +136,10 @@ class LocalRefiner {
         std::optional<StemEvidence> incoming;
         /// Both decks play their stems, so stem actions can be added.
         bool stemActions = false;
+        /// The earliest start, in the outgoing track's time, the director
+        /// can still meet: options that start before it are left out. The
+        /// server's plan stays the baseline whatever its start.
+        std::optional<qint64> earliestStartMs;
     };
 
     struct Result {

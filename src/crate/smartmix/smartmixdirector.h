@@ -168,6 +168,9 @@ class SmartMixDirector : public QObject {
     static constexpr double kStartAlignToleranceMs = 0.5;
     /// The outgoing deck going back more than this is a loop or a seek.
     static constexpr double kBackwardJumpToleranceMs = 250.0;
+    /// A refinement must start at least this long (real time) after the
+    /// outgoing deck's position, or it would start late (STEM-G2 finding 1).
+    static constexpr double kMinRefinementLeadMs = 1000.0;
     /// The cue may come this much later than the outgoing deck's position
     /// predicted when the plan arrived.
     static constexpr double kCueDeadlineMarginMs = 5000.0;

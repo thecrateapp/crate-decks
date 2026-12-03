@@ -66,7 +66,8 @@ class StemEvidenceStore : public QObject {
             qint64 outgoingDurationMs,
             const TrackPointer& pIncoming,
             qint64 incomingDurationMs,
-            bool stemActions);
+            bool stemActions,
+            std::optional<qint64> earliestStartMs = std::nullopt);
 
   signals:
     /// The evidence of the track at `location` is known: there is some, or

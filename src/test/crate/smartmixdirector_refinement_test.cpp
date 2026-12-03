@@ -243,6 +243,31 @@ TEST_F(CrateSmartMixDirectorRefinementTest, NeverSwitchesAHeldTransition) {
     EXPECT_EQ(m_server.outgoingCueMs, m_pDirector->plan()->outgoingCueMs);
 }
 
+// STEM-G2 finding 1: a refined plan whose start has passed, or comes sooner
+// than the director can start it, would start late: it is refused
+TEST_F(CrateSmartMixDirectorRefinementTest, RefusesARefinementWhoseStartHasPassed) {
+    loadEdge(60000.0);
+    ASSERT_TRUE(m_pDirector->arm(kDeck1, kDeck2));
+    ASSERT_TRUE(m_pDirector->setPlan(m_server));
+    const double positionMs = static_cast<double>(m_server.outgoingCueMs) - 60000.0;
+    TransitionPlan passed = m_refined;
+    passed.outgoingCueMs = static_cast<qint64>(positionMs) - 5000;
+    EXPECT_FALSE(m_pDirector->refine(passed));
+    TransitionPlan tooSoon = m_refined;
+    tooSoon.outgoingCueMs = static_cast<qint64>(positionMs) +
+            static_cast<qint64>(SmartMixDirector::kMinRefinementLeadMs / 2.0);
+    EXPECT_FALSE(m_pDirector->refine(tooSoon));
+    EXPECT_EQ(TransitionPlan::Source::Server, m_pDirector->plan()->source);
+    // A start the director still reaches, even inside its preparation lead
+    TransitionPlan soon = m_refined;
+    soon.outgoingCueMs = static_cast<qint64>(positionMs) + 5000;
+    EXPECT_TRUE(m_pDirector->refine(soon));
+    EXPECT_EQ(State::Preparing, m_pDirector->state());
+    runWhile(State::Preparing);
+    ASSERT_EQ(State::Running, m_pDirector->state());
+    EXPECT_LT(m_pDirector->report().lateMs, SmartMixDirector::kTickMs * 2.0);
+}
+
 TEST_F(CrateSmartMixDirectorRefinementTest, RejectsARefinementOutsideTheLimits) {
     loadEdge(60000.0);
     ASSERT_TRUE(m_pDirector->arm(kDeck1, kDeck2));

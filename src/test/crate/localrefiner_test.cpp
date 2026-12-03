@@ -295,6 +295,33 @@ TEST_F(CrateLocalRefinerTest, StepsACandidatesLengthAlongThePhraseLengths) {
     EXPECT_TRUE(result->changes.contains(QStringLiteral("8 bars")));
 }
 
+// STEM-G2 finding 1: an option that starts before the outgoing deck can
+// still reach it would start late; the refiner leaves it out
+TEST_F(CrateLocalRefinerTest, LeavesOutOptionsThatStartTooEarly) {
+    const TransitionPlan crossfade = parse(menuJson(1));
+    LocalRefiner::Input edge = input(crossfade);
+    edge.outgoing = evidence(analysis(edge.outgoingDurationMs,
+            {whole(edge.outgoingDurationMs)},
+            {},
+            {{180000, edge.outgoingDurationMs}}));
+    edge.incoming = evidence(analysis(edge.incomingDurationMs,
+            {whole(edge.incomingDurationMs)},
+            {},
+            {whole(edge.incomingDurationMs)}));
+    // Its best option mixes from 2:50.490; the deck is past it
+    edge.earliestStartMs = 175000;
+    const auto result = LocalRefiner::refine(edge);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_GE(result->plan.outgoingCueMs, 175000);
+    EXPECT_NE(170490, result->plan.outgoingCueMs);
+    // The server's own plan is kept as the baseline whatever its start
+    edge.earliestStartMs = 190000;
+    const auto late = LocalRefiner::refine(edge);
+    ASSERT_TRUE(late.has_value());
+    EXPECT_FALSE(late->refined);
+    EXPECT_EQ(crossfade.outgoingCueMs, late->plan.outgoingCueMs);
+}
+
 TEST_F(CrateLocalRefinerTest, NeedsTheMenuAndEvidenceOfBothTracks) {
     const TransitionPlan crossfade = parse(menuJson(1));
     LocalRefiner::Input edge = input(crossfade);
