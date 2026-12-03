@@ -1,7 +1,7 @@
 // The demo bundle of the decks.cratemusic.app hero (Task 2 of the site
 // plan): a pure export of what a G4 render played, so the site draws and
 // plays the same transition. Only derived data (demo.json) and the main
-// output (mix.wav); no Mixxx code is involved.
+// output (mix.wav).
 
 #include "test/crate/demobundle.h"
 
