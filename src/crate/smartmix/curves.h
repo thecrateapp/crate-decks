@@ -80,6 +80,12 @@ double bassCutDb(Role role, double progress, double handoffProgress);
 /// `centreProgress` (kept that fraction's half inside the transition):
 /// bassCutDb() and the director's stem actions.
 double swapProgress(double progress, double centreProgress);
+
+/// Where in the transition both decks reach full level: the first progress
+/// at which the incoming deck's crossfade gain is 0.5 (the server's
+/// OVERLAP_FLOOR_GAIN), the start of the window in which their stems
+/// collide (LocalRefiner::measure()).
+double fullLevelStart(bool djBlendCurve);
 constexpr double kBassCutDb = -24.0;
 constexpr double kBassSwapFraction = 0.125;
 /// Android cuts the lows with a low shelf at this frequency.

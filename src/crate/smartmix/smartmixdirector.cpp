@@ -891,9 +891,14 @@ void SmartMixDirector::applyStems(double progress) {
     Deck& outgoing = *m_pOutgoing;
     Deck& incoming = *m_pIncoming;
     // The swaps of the bass handoff's shape (curves::swapProgress()): the
-    // outgoing vocals over the start of the overlap, the incoming stems and
-    // the basses around the plan's handoff
-    const double vocalsOut = curves::swapProgress(progress, 0.0);
+    // outgoing vocals just before both decks reach full level, where they
+    // would collide (muted from the start of the overlap, they deepened the
+    // loudness dip: STEM-G2), the incoming stems and the basses around the
+    // plan's handoff
+    const double fullLevel = curves::fullLevelStart(
+            m_plan->isBeatmatch() && m_plan->curve == TransitionPlan::Curve::DjBlend);
+    const double vocalsOut =
+            curves::swapProgress(progress, fullLevel - curves::kBassSwapFraction / 2.0);
     const double handoff = curves::swapProgress(progress, m_plan->handoffProgress);
     if (actions.muteOutgoingVocals) {
         outgoing.setStem(kVocalsStem, 1.0 - vocalsOut);

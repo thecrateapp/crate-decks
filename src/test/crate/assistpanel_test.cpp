@@ -29,6 +29,7 @@
 #include "control/controlpushbutton.h"
 #include "crate/client/crateclient.h"
 #include "crate/cratepreferences.h"
+#include "crate/smartmix/curves.h"
 #include "crate/smartmix/eqmap.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/smartmixassist.h"
@@ -758,8 +759,15 @@ TEST_F(CrateSmartMixAssistTest, PlaysTheStemActionsOfALocalRefinement) {
     ASSERT_EQ(SmartMixDirector::State::Running, pDirector->state());
     EXPECT_TRUE(pDirector->report().stemActions.muteOutgoingVocals);
     EXPECT_EQ(1.0, ControlObject::get(vocals(kDeck1)));
-    // The first eighth of the overlap fades them out
-    play(pDirector->report().durationMs * 0.2);
+    // They stay until both decks near full level, and are gone when they
+    // reach it (STEM-G2)
+    const crate::TransitionPlan& played = *pDirector->plan();
+    const double fullLevel = crate::curves::fullLevelStart(
+            played.isBeatmatch() && played.curve == crate::TransitionPlan::Curve::DjBlend);
+    const double durationMs = pDirector->report().durationMs;
+    play(durationMs * (fullLevel - crate::curves::kBassSwapFraction - 0.02));
+    EXPECT_EQ(1.0, ControlObject::get(vocals(kDeck1)));
+    play(durationMs * (crate::curves::kBassSwapFraction + 0.04));
     EXPECT_EQ(0.0, ControlObject::get(vocals(kDeck1)));
     EXPECT_EQ(1.0, ControlObject::get(vocals(kDeck2)));
     m_pAssist.reset();

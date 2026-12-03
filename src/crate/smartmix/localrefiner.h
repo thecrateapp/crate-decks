@@ -87,12 +87,12 @@ class StemEvidence {
 /// `phraseLengths` (SM3-D1: from the same cue, unless the menu already has
 /// that window). A phrase shift is already in the menu, whose entries span
 /// the neighbouring phrases. On decks that play their stems (ST6), each
-/// option may add stem actions: mute the outgoing vocals across the
-/// transition, start the incoming track on drums only (beatmatch), or hand
-/// the bass off on the stems (a plan with a bass handoff). Actions remove
-/// a measured collision and earn no bonus: the entry and exit terms are the
-/// music's. Each adjustment and each action costs kChangeCost, so a change
-/// is only made for what it measurably fixes.
+/// option may add stem actions: mute the outgoing vocals from the
+/// full-level window on (curves::fullLevelStart()), start the incoming track on
+/// drums only (beatmatch), or hand the bass off on the stems (a plan with a
+/// bass handoff). Actions remove a measured collision and earn no bonus: the
+/// entry and exit terms are the music's. Each adjustment and each action costs
+/// kChangeCost, so a change is only made for what it measurably fixes.
 ///
 /// **The choice:** every option must pass PlanValidator. The highest score
 /// wins, ties in the server's order with the fewest changes. It replaces
