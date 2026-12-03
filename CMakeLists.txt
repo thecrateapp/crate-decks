@@ -5553,6 +5553,7 @@ if(CRATE)
       src/crate/smartmix/eqmap.cpp
       src/crate/smartmix/livemix.cpp
       src/crate/smartmix/livemixsources.cpp
+      src/crate/smartmix/mixlinetext.cpp
       src/crate/smartmix/localrefiner.cpp
       src/crate/smartmix/planclient.cpp
       src/crate/smartmix/planvalidator.cpp
@@ -5607,6 +5608,7 @@ if(CRATE)
       src/crate/ui/skin/decktrackfields.cpp
       src/crate/ui/skin/librarystyle.cpp
       src/crate/ui/skin/mixerstyle.cpp
+      src/crate/ui/skin/mixline.cpp
       src/crate/ui/skin/stemcolors.cpp
       src/crate/ui/skin/preferencescontrol.cpp
       src/crate/ui/widgets/camelotlegend.cpp
@@ -5615,6 +5617,7 @@ if(CRATE)
       src/crate/ui/widgets/instrumentpainter.cpp
       src/crate/ui/widgets/levelring.cpp
       src/crate/ui/widgets/downloadedranges.cpp
+      src/crate/ui/widgets/progresslane.cpp
       src/crate/ui/widgets/transitionplanview.cpp
       src/crate/ui/widgets/transitionplanviewmodel.cpp
       src/crate/writeback/cratecorrections.cpp
@@ -5725,6 +5728,7 @@ if(CRATE)
         src/test/crate/downloadedranges_test.cpp
         src/test/crate/transitionplanview_test.cpp
         src/test/crate/livemix_test.cpp
+        src/test/crate/mixlinetext_test.cpp
         src/test/crate/transitionplanviewmodel_test.cpp
     )
   endif()

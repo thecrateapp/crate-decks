@@ -22,6 +22,7 @@
 #include "crate/ui/skin/decktrackfields.h"
 #include "crate/ui/skin/librarystyle.h"
 #include "crate/ui/skin/mixerstyle.h"
+#include "crate/ui/skin/mixline.h"
 #include "crate/ui/skin/preferencescontrol.h"
 #include "crate/ui/widgets/downloadedranges.h"
 #include "crate/ui/widgets/instrumentpainter.h"
@@ -335,6 +336,7 @@ void prepareLoadedSkin(QWidget* pSkinRoot,
     }
 
     CrateServers* const pServers = CrateServers::instance();
+    bindMixLines(pSkinRoot, variables, pServers ? pServers->liveMix() : nullptr);
     placeDownloadedRanges(pSkinRoot,
             variables,
             pServers ? pServers->progressivePlayback() : nullptr);

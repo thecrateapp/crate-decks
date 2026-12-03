@@ -969,12 +969,6 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
   min-height: {{iconSm}};
   max-height: {{iconSm}};
 }
-#CrateNextLane {
-  background-color: {{border}};
-  margin: {{nextHeight - strokeHairline.half}} 0;
-  min-height: {{strokeHairline}};
-  max-height: {{strokeHairline}};
-}
 #CrateNextCountdown {
   font-family: "{{fontMono}}";
   font-size: {{fontSizeLabel}};
