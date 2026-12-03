@@ -30,7 +30,9 @@ constexpr double kDownbeatSamples = 2.0 * 44100 * 2;
 class CrateDeckStateTest : public MixxxTest {
   protected:
     CrateDeckStateTest() {
-        addControl(QStringLiteral("[App]"), QStringLiteral("num_decks"), 4.0);
+        // What PlayerInfo reads; no decks of its own to follow
+        addControl(QStringLiteral("[Master]"), QStringLiteral("crossfader"), 0.0);
+        addControl(QStringLiteral("[App]"), QStringLiteral("num_decks"), 0.0);
         addControl(QStringLiteral("[App]"), QStringLiteral("num_samplers"), 0.0);
         addControl(QStringLiteral("[App]"), QStringLiteral("num_preview_decks"), 0.0);
         PlayerInfo::create();
