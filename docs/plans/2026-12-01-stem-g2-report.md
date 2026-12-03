@@ -30,6 +30,24 @@
   - `metrics/metrics.json`, `dropouts.json`, `glitches.json` and `tables.md`;
   - `stems/`: decodes, stems, the tracks' copies with their sidecars, and the separation log.
 
+**Decided (Diego, 2026-12-03):**
+
+- **Approved:**
+  - (1) stems playback on by default for tracks with a valid sidecar;
+  - (4) length changes kept;
+  - (5) keylock with stems.
+- **Fix now, then measure again:**
+  - finding 1: the director must refuse a refined plan whose start has passed, or Auto DJ must
+    place the handover again for it;
+  - finding 2: `AutoDJSmartMixAdapter::leadSecondsFor()` must account for the deck's rate, and
+    the refinement must have a usable window;
+  - finding 3: the false "First sound has been moved!" on sidecar loads.
+- **Stem actions:** fix the gain compensation before turning them on (stage the outgoing deck's
+  gain for the muted vocal stem, or limit muting to the full-level window; the agent's call, with
+  evidence), then measure again.
+- Decision (2), local refinement on by default, and decision (3), stem actions on by default, come
+  back with the second round.
+
 ## 1. Summary
 
 | Decision | Recommendation | Main evidence (clean runs) |

@@ -544,3 +544,5 @@ TEST_GAP: whether the refinement sounds better is STEM-G2's question, on rendere
 **Decided (Diego, 2026-11-10):** Diego has no DJ gear, so the real set is replaced by automatic metrics on rendered transitions, as in SM5: beat phase in the overlap (Beat This!), voice on voice (YAMNet) and EBU R128 level jumps, plus the deviation CSVs. Transitions are rendered offline with and without stems and local refinement over the same pairs, and Diego approves the gate on the report. The agent still stops at it.
 
 **Measured (2026-12-03), not decided:** [STEM-G2 report](2026-12-01-stem-g2-report.md). It recommends stems playback and keylock with stems on, local refinement on once its earlier-option late start is fixed, and stem actions off for now.
+
+**Decided (Diego, 2026-12-03):** stems playback on by default for tracks with a valid sidecar, length changes kept, and keylock with stems. The report's findings 1–3 are to be fixed, and the stem actions' gain compensation too; local refinement and stem actions on by default are decided again on a second round of the same measurement.
