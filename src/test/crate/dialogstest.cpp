@@ -276,7 +276,7 @@ TEST_F(CrateDialogsTest, SplashShowsTheDecksBrand) {
 // The mark the dialogs, the first start and About draw: at 32 px tall or
 // less, its heavier cut (tools/crate-design/logo.py)
 TEST_F(CrateDialogsTest, TheLogoIsTheDecksMarkWithAHeavierCutWhenSmall) {
-    const auto drawn = [this](const QString& name, QSize size) {
+    const auto drawn = [](const QString& name, QSize size) {
         QSvgRenderer renderer(resourcePath() +
                 QStringLiteral("skins/CrateDecks/generated/") + name);
         EXPECT_TRUE(renderer.isValid()) << qPrintable(name);
