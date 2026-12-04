@@ -5653,6 +5653,8 @@ if(CRATE)
         src/test/crate/deckcratestate_test.cpp
         src/test/crate/deckdisplaycontrols_test.cpp
         src/test/crate/decksg4render_test.cpp
+        src/test/crate/demobundle.cpp
+        src/test/crate/demobundle_test.cpp
         src/test/crate/cachestatusview_test.cpp
         src/test/crate/profilestore_test.cpp
         src/test/crate/progressivedownload_test.cpp
