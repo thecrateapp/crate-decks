@@ -122,8 +122,8 @@ struct LegendItem {
     QString text;
 };
 
-QVector<LegendItem> legendItems() {
-    return {
+QVector<LegendItem> legendItems(bool mixLanes) {
+    QVector<LegendItem> items{
             {StrokePattern::Solid, MomentKind::Track, TransitionPlanView::tr("Tempo")},
             {StrokePattern::Queue, MomentKind::Track, TransitionPlanView::tr("Bass swap")},
             {StrokePattern::Data, MomentKind::Track, TransitionPlanView::tr("Gain")},
@@ -133,6 +133,12 @@ QVector<LegendItem> legendItems() {
             {std::nullopt, MomentKind::Plan, TransitionPlanView::tr("Plan cue")},
             {std::nullopt, MomentKind::Track, TransitionPlanView::tr("Track cue")},
     };
+    if (mixLanes) {
+        // After "Gain"; the low EQ lane reads as the bass swap's
+        items.insert(3,
+                {StrokePattern::Blend, MomentKind::Track, TransitionPlanView::tr("Crossfader")});
+    }
+    return items;
 }
 
 QString legendTitle() {
@@ -182,21 +188,22 @@ int TransitionPlanView::compactHeight() const {
     return static_cast<int>(std::ceil(top + rulers + bottom));
 }
 
-int TransitionPlanView::lanesHeight() const {
+int TransitionPlanView::lanesHeight(bool mixLanes) const {
     const InstrumentStyle::Plan& plan = m_style.plan;
     const QFontMetricsF value(m_style.monoFont(plan.fontSizeValue, m_style.trackingCaps));
     const double top = std::max(plan.rulerInset, plan.windowLabelRise + value.ascent());
-    const double rulers = 2 * plan.laneInset + 2 * plan.laneMinGap;
+    const int gaps = (mixLanes ? kLanes : kLanes - 2) - 1;
+    const double rulers = 2 * plan.laneInset + gaps * plan.laneMinGap;
     return static_cast<int>(std::ceil(top + rulers + plan.rulerInset));
 }
 
-double TransitionPlanView::legendHeight(double width, bool title) const {
+double TransitionPlanView::legendHeight(double width, bool title, bool mixLanes) const {
     const InstrumentStyle::Plan& plan = m_style.plan;
     const QFontMetricsF metrics(m_style.monoFont(plan.fontSizeValue, 0));
     const double line = metrics.height();
     int rows = 1;
     double x = 0;
-    const QVector<LegendItem> items = legendItems();
+    const QVector<LegendItem> items = legendItems(mixLanes);
     for (const LegendItem& item : items) {
         const double mark = item.pattern ? plan.legendSample : plan.legendNode;
         const double itemWidth = mark + plan.legendItemGap + metrics.horizontalAdvance(item.text);
@@ -223,7 +230,7 @@ QSize TransitionPlanView::sizeHint() const {
     const QSize minimum = minimumSizeHint();
     const int width = std::max(this->width(), minimum.width());
     return QSize(minimum.width(),
-            lanesHeight() + static_cast<int>(std::ceil(legendHeight(width, true))));
+            lanesHeight(true) + static_cast<int>(std::ceil(legendHeight(width, true, true))));
 }
 
 TransitionPlanView::Layout TransitionPlanView::layoutFor(QSize size) const {
@@ -236,21 +243,21 @@ TransitionPlanView::Layout TransitionPlanView::layoutFor(QSize size) const {
         return layout;
     }
     layout.timeline = true;
-    const int lanes = lanesHeight();
-    if (height < lanes) {
+    if (height < lanesHeight(false)) {
         // Compact: the rulers as far apart as the height lets them
         const QFontMetricsF cue(m_style.monoFont(plan.fontSizeCue, plan.trackingCue));
         layout.outgoingY = plan.cueLabelRise + cue.ascent();
         layout.incomingY = height - (plan.cueLabelDrop + cue.descent() + m_style.strokeHairline);
-        const double middle = (layout.outgoingY + layout.incomingY) / 2;
-        layout.lanes3 = {middle, middle, middle};
+        layout.laneYs.fill((layout.outgoingY + layout.incomingY) / 2);
         layout.legendTop = height;
         return layout;
     }
     layout.lanes = true;
+    layout.mixLanes = height >= lanesHeight(true);
+    const int lanes = lanesHeight(layout.mixLanes);
     double legend = 0;
-    const double withTitle = legendHeight(size.width(), true);
-    const double withoutTitle = legendHeight(size.width(), false);
+    const double withTitle = legendHeight(size.width(), true, layout.mixLanes);
+    const double withoutTitle = legendHeight(size.width(), false, layout.mixLanes);
     if (height >= lanes + withTitle) {
         layout.legend = true;
         layout.legendTitle = true;
@@ -263,9 +270,14 @@ TransitionPlanView::Layout TransitionPlanView::layoutFor(QSize size) const {
     layout.outgoingY = std::max(plan.rulerInset, plan.windowLabelRise + value.ascent());
     layout.legendTop = height - legend;
     layout.incomingY = layout.legendTop - plan.rulerInset;
-    const double between = (layout.incomingY - layout.outgoingY - 2 * plan.laneInset) / 2;
-    for (int lane = 0; lane < 3; ++lane) {
-        layout.lanes3[lane] = layout.outgoingY + plan.laneInset + lane * between;
+    const QList<Lane> shown = layout.mixLanes
+            ? QList<Lane>{TempoLane, GainLane, LowEqLane, CrossfaderLane, BeatmatchLane}
+            : QList<Lane>{TempoLane, GainLane, BeatmatchLane};
+    const double between = (layout.incomingY - layout.outgoingY - 2 * plan.laneInset) /
+            (shown.size() - 1);
+    layout.laneYs.fill(-1);
+    for (int row = 0; row < shown.size(); ++row) {
+        layout.laneYs[shown[row]] = layout.outgoingY + plan.laneInset + row * between;
     }
     return layout;
 }
@@ -542,9 +554,13 @@ void TransitionPlanView::paintLanes(QPainter* pPainter) const {
     const double right = m_layout.plotRight;
     const QFont nameFont = m_style.monoFont(plan.fontSizeCue, m_style.trackingCaps);
     const QFont valueFont = m_style.monoFont(plan.fontSizeValue, 0);
-    const QString names[] = {tr("Tempo"), tr("Gain"), tr("Beatmatch")};
-    for (int lane = 0; lane < 3; ++lane) {
-        const double y = m_layout.lanes3[lane];
+    const QString names[kLanes] = {
+            tr("Tempo"), tr("Gain"), tr("Low EQ"), tr("Crossfader"), tr("Beatmatch")};
+    for (int lane = 0; lane < kLanes; ++lane) {
+        const double y = m_layout.laneYs[lane];
+        if (y < 0) {
+            continue;
+        }
         const QString name = names[lane].toUpper();
         drawText(pPainter,
                 textRect(QPointF(0, y + plan.laneLabelDrop), name, nameFont, Anchor::Start),
@@ -563,7 +579,7 @@ void TransitionPlanView::paintLanes(QPainter* pPainter) const {
     // The incoming deck's tempo, solid: its tempo during the transition
     // and, after a beatmatch, back to its own
     if (const auto& tempo = m_pModel->tempo(); tempo && !tempo->points.isEmpty()) {
-        const double y = m_layout.lanes3[0];
+        const double y = m_layout.laneYs[TempoLane];
         const double low = std::min(tempo->fromBpm, tempo->toBpm);
         const double high = std::max(tempo->fromBpm, tempo->toBpm);
         const auto yOf = [&](double bpm) {
@@ -605,7 +621,7 @@ void TransitionPlanView::paintLanes(QPainter* pPainter) const {
     // Both decks' levels, "9 4": the incoming one active, the outgoing one
     // dimmed
     if (const auto& levels = m_pModel->levels()) {
-        const double y = m_layout.lanes3[1];
+        const double y = m_layout.laneYs[GainLane];
         const auto path = [&](const QVector<TransitionPlanViewModel::Point>& points) {
             QPainterPath curve;
             for (const auto& point : points) {
@@ -652,9 +668,45 @@ void TransitionPlanView::paintLanes(QPainter* pPainter) const {
         }
     }
 
+    // Both decks' lows, in the bass swap's "3 4", and the crossfader's
+    // blend
+    if (m_layout.mixLanes) {
+        const auto curve = [&](const QVector<TransitionPlanViewModel::Point>& points, double y) {
+            QPainterPath path;
+            for (const auto& point : points) {
+                const QPointF at(
+                        xOf(point.atMs), y + plan.gainSwing - point.value * 2 * plan.gainSwing);
+                if (path.elementCount() == 0) {
+                    path.moveTo(at);
+                } else {
+                    path.lineTo(at);
+                }
+            }
+            return path;
+        };
+        if (const auto& lows = m_pModel->lows()) {
+            const double y = m_layout.laneYs[LowEqLane];
+            pPainter->setOpacity(plan.dimOpacity);
+            pPainter->setPen(connectionPen(
+                    StrokePattern::Queue, m_style.textMuted, m_style.strokeHairline, m_style));
+            pPainter->drawPath(curve(lows->outgoing, y));
+            pPainter->setOpacity(plan.activeOpacity);
+            pPainter->setPen(connectionPen(
+                    StrokePattern::Queue, m_style.accentHi, m_style.strokeConnection, m_style));
+            pPainter->drawPath(curve(lows->incoming, y));
+        }
+        if (const auto& blend = m_pModel->blend()) {
+            pPainter->setOpacity(plan.activeOpacity);
+            pPainter->setPen(connectionPen(
+                    StrokePattern::Blend, m_style.accentHi, m_style.strokeConnection, m_style));
+            pPainter->drawPath(curve(*blend, m_layout.laneYs[CrossfaderLane]));
+        }
+        pPainter->setOpacity(1);
+    }
+
     // The beatmatched span, "1 5"
     if (const auto span = m_pModel->beatmatch()) {
-        const double y = crisp(m_layout.lanes3[2]);
+        const double y = crisp(m_layout.laneYs[BeatmatchLane]);
         pPainter->setOpacity(plan.activeOpacity);
         pPainter->setPen(connectionPen(
                 StrokePattern::Telemetry, m_style.accentHi, m_style.strokeConnection, m_style));
@@ -687,7 +739,9 @@ void TransitionPlanView::paintConnections(QPainter* pPainter) const {
         pPainter->setOpacity(1);
         const QFont font = m_style.monoFont(plan.fontSizeValue, m_style.trackingCaps);
         const QString label = m_pModel->bassSwapLabel().toUpper();
-        const double y = (m_layout.lanes ? (m_layout.lanes3[0] + m_layout.lanes3[1]) / 2
+        const double y = (m_layout.lanes ? (m_layout.laneYs[TempoLane] +
+                                                   m_layout.laneYs[GainLane]) /
+                                                 2
                                          : (yA + yB) / 2) +
                 plan.laneLabelDrop;
         QRectF rect = textRect(QPointF(x + plan.bassLabelGap, y), label, font, Anchor::Start);
@@ -844,7 +898,7 @@ void TransitionPlanView::paintLegend(QPainter* pPainter) const {
     }
     double x = 0;
     pPainter->save();
-    const QVector<LegendItem> items = legendItems();
+    const QVector<LegendItem> items = legendItems(m_layout.mixLanes);
     for (const LegendItem& item : items) {
         const double mark = item.pattern ? plan.legendSample : plan.legendNode;
         const double itemWidth = mark + plan.legendItemGap + metrics.horizontalAdvance(item.text);

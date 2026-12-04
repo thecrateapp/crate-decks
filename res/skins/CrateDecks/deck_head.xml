@@ -144,8 +144,8 @@ Variables: ChanNum, Letter, Pair (AC or BD)
         </Connection>
       </Label>
       <WidgetGroup><SizePolicy>me,min</SizePolicy></WidgetGroup>
-      <!-- Crate's state of the track: profile and cache (design 14.3).
-           Laid out until the cache and profiles of F4 feed it -->
+      <!-- Crate's state of the track (design 14.3): its file is complete in
+           the audio cache (crate::library::DeckCrateState) -->
       <WidgetGroup>
         <ObjectName>CrateDeckTrackState</ObjectName>
         <Layout>horizontal</Layout>
@@ -158,7 +158,7 @@ Variables: ChanNum, Letter, Pair (AC or BD)
           </Label>
         </Children>
         <Connection>
-          <ConfigKey>[CrateDecks],show_track_state</ConfigKey>
+          <ConfigKey>[Channel<Variable name="ChanNum"/>],crate_track_cached</ConfigKey>
           <BindProperty>visible</BindProperty>
         </Connection>
       </WidgetGroup>

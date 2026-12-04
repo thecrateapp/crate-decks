@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -165,6 +166,22 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
         return m_pDirector.get();
     }
 
+    /// The transition the decks are on, or the next one, while Auto DJ is on
+    /// in Crate Smart Mix.
+    struct Edge {
+        QString fromGroup;
+        QString toGroup;
+        TransitionPlan plan;
+        SmartMixDirector::State state = SmartMixDirector::State::Idle;
+    };
+    /// The director's plan once it has a transition; before that, the cached
+    /// plan from the playing one of Auto DJ's decks to the other, as the
+    /// director would play it. None unless both decks hold its tracks. The
+    /// decks ask all the time: the cached plan is looked up again for other
+    /// tracks, new plans or after kUpcomingEdgeMs.
+    std::optional<Edge> upcomingEdge() const;
+    static constexpr qint64 kUpcomingEdgeMs = 1000;
+
     /// The planner context of the server's edges.
     PlanContext contextFor(const QString& serverId) const;
     /// The director's options for an Auto DJ transition.
@@ -202,10 +219,15 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     /// Auto DJ's two decks: the first left one and the first right one.
     QStringList autoDjDecks() const;
     TrackPointer trackOn(const QString& group) const;
+    bool decksHold(const TransitionPlan& plan,
+            const QString& fromGroup,
+            const QString& toGroup) const;
     std::optional<cache::TrackKey> crateTrackOn(const QString& group) const;
     /// The cached plan of the edge between the tracks on these decks, if any.
     std::optional<TransitionPlan> cachedPlanFor(
             const QString& fromGroup, const QString& toGroup) const;
+    /// contextFor(), saying in the log what it asks with only for `report`.
+    PlanContext buildContext(const QString& serverId, bool report) const;
 
     Options m_options;
     PlayerInfo* const m_pPlayerInfo;
@@ -225,6 +247,10 @@ class AutoDJSmartMixAdapter : public QObject, public AutoDJProcessor::Transition
     /// The policy limits the last plans of each server brought.
     QHash<QString, TransitionPlanLimits> m_limits;
     QTimer m_settleTimer;
+    /// The last upcoming edge looked up in the plan cache, what for and when
+    mutable std::optional<Edge> m_upcoming;
+    mutable QString m_upcomingKey;
+    mutable QElapsedTimer m_upcomingAge;
     QThreadPool m_pool;
     bool m_installed = false;
 };

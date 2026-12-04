@@ -62,6 +62,7 @@ struct Confirmation;
 } // namespace crate
 
 namespace crate::library {
+class DeckCrateState;
 
 class CrateLoadCoordinator;
 class CratePrefetcher;
@@ -302,6 +303,12 @@ class CrateServerFeature : public LibraryFeature {
             std::function<void(const QHash<QString, CacheTrackTitle>&)> ready);
     QString offlineSetName(const QString& serverId, const QString& reason) const;
     /// Applies the server's mix profile of a track to it, once fetched.
+    /// Feeds CrateServers' LiveMix from the assistant and the adapter, and
+    /// takes its source back before they go.
+    void attachLiveMix(PlayerInfo* pPlayerInfo);
+    /// Publishes each deck's downbeat and cache state (DeckCrateState).
+    void followDeckState(PlayerInfo* pPlayerInfo);
+    void detachLiveMix();
     void applyAnalysis(const TrackPointer& pTrack,
             const QString& serverId,
             const QString& entityUid);
@@ -410,6 +417,7 @@ class CrateServerFeature : public LibraryFeature {
     /// The decks' local stem evidence, for both refinements (plan ST7)
     std::unique_ptr<StemEvidenceStore> m_pStemEvidence;
     std::unique_ptr<AutoDJSmartMixAdapter> m_pSmartMix;
+    std::unique_ptr<library::DeckCrateState> m_pDeckState;
     std::unique_ptr<SmartMixAssist> m_pAssist;
     std::unique_ptr<CrateSessionPins> m_pSessionPins;
     /// Local separation (STEM-D7), with ONNX Runtime only.

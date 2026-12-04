@@ -42,5 +42,11 @@ class allshader::WaveformRenderBeat final
 
     bool preprocessInner();
 
+#ifdef __CRATE__
+    /// A child node for the beats that start a bar of a Crate track, drawn
+    /// at twice the beat grid's opacity
+    rendergraph::GeometryNode* m_pBarLines = nullptr;
+#endif
+
     DISALLOW_COPY_AND_ASSIGN(WaveformRenderBeat);
 };

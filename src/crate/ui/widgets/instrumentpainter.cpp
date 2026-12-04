@@ -126,6 +126,7 @@ InstrumentStyle InstrumentStyle::fromVariables(const SkinVariables& variables) {
     style.dashTelemetry = patternToken(variables, "DashTelemetry");
     style.dashAxis = patternToken(variables, "DashAxis");
     style.dashSpoke = patternToken(variables, "DashSpoke");
+    style.dashBlend = patternToken(variables, "DashBlend");
     style.opacityContext = token(variables, "OpacityContext");
     style.opacityRest = token(variables, "OpacityRest");
     style.opacityGuide = token(variables, "OpacityGuide");
@@ -252,6 +253,8 @@ QVector<qreal> dashPattern(StrokePattern pattern, const InstrumentStyle& style) 
         return style.dashAxis;
     case StrokePattern::Spoke:
         return style.dashSpoke;
+    case StrokePattern::Blend:
+        return style.dashBlend;
     }
     return {};
 }

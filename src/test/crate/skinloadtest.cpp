@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDirIterator>
+#include <QDomDocument>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -69,8 +70,11 @@
 #include "crate/recs/cratepathsource.h"
 #include "crate/recs/recsjson.h"
 #include "crate/smartmix/assistpanel.h"
+#include "crate/smartmix/livemix.h"
+#include "crate/smartmix/livemixsources.h"
 #include "crate/smartmix/planclient.h"
 #include "crate/smartmix/smartmixassist.h"
+#include "crate/smartmix/smartmixdirector.h"
 #include "crate/system/systemcheck.h"
 #include "crate/ui/cachestatusmodel.h"
 #include "crate/ui/cachestatusview.h"
@@ -84,10 +88,12 @@
 #include "crate/ui/dlgprefcrate.h"
 #include "crate/ui/skin/crateserverstatus.h"
 #include "crate/ui/skin/crateskin.h"
+#include "crate/ui/skin/deckdisplaycontrols.h"
 #include "crate/ui/skin/mixerstyle.h"
 #include "crate/ui/skin/preferencescontrol.h"
 #include "crate/ui/widgets/camelotwheel.h"
 #include "crate/ui/widgets/downloadedranges.h"
+#include "crate/ui/widgets/mixspanlane.h"
 #include "crate/ui/widgets/transitionplanview.h"
 #include "database/mixxxdb.h"
 #include "dialog/dlgabout.h"
@@ -484,6 +490,171 @@ class CrateSkinLoadTest : public MixxxTest {
 TEST_F(CrateSkinLoadTest, CrateDecksSkinLoadsWithoutParserWarnings) {
     const QStringList warnings = loadSkin(kCrateDecks);
     EXPECT_TRUE(warnings.isEmpty()) << warnings.join(QLatin1Char('\n')).toStdString();
+}
+
+// The scrolling waveforms mark where Smart Mix starts, brings the other
+// track in, swaps the basses and leaves
+TEST_F(CrateSkinLoadTest, WaveformsDeclareTheMixMarks) {
+    QFile file(QDir(skinPath(kCrateDecks)).filePath(QStringLiteral("waveform_visual.xml")));
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    QDomDocument xml;
+    ASSERT_TRUE(static_cast<bool>(xml.setContent(&file)));
+    QMap<QString, QString> marks;
+    const QDomNodeList nodes = xml.elementsByTagName(QStringLiteral("Mark"));
+    for (int i = 0; i < nodes.size(); ++i) {
+        const QDomElement mark = nodes.at(i).toElement();
+        marks.insert(mark.firstChildElement(QStringLiteral("Control")).text(),
+                mark.firstChildElement(QStringLiteral("Text")).text());
+    }
+    EXPECT_EQ(QStringLiteral("MIX START"),
+            marks.value(QStringLiteral("crate_mix_start_position")));
+    EXPECT_EQ(QStringLiteral("ENTRY"), marks.value(QStringLiteral("crate_mix_entry_position")));
+    EXPECT_EQ(QStringLiteral("BASS SWAP"),
+            marks.value(QStringLiteral("crate_bass_swap_position")));
+    EXPECT_EQ(QStringLiteral("EXIT"), marks.value(QStringLiteral("crate_mix_end_position")));
+}
+
+/// The Smart Mix line of the deck `group`, as bindMixLines placed it.
+QWidget* mixLineRow(QWidget* pSkin, const QString& group) {
+    const QList<QLabel*> placed =
+            pSkin->findChildren<QLabel*>(QStringLiteral("CrateNextSlotPlaced"));
+    for (const QLabel* pSlot : placed) {
+        if (pSlot->text().trimmed() == group) {
+            return pSlot->parentWidget();
+        }
+    }
+    return nullptr;
+}
+
+QString rowText(QWidget* pRow, const QString& name) {
+    const QLabel* pLabel = pRow->findChild<QLabel*>(name);
+    return pLabel ? pLabel->text() : QStringLiteral("<missing>");
+}
+
+/// A transition from deck A to deck B, a minute before its start
+crate::LiveMixInput liveMixInput() {
+    crate::LiveMixInput input;
+    QFile file(MixxxTest::getOrInitTestDir().filePath(
+            QStringLiteral("crate/data/transition-plans/synthetic-assist-long-blend.json")));
+    EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto parsed = crate::TransitionPlan::fromJson(file.readAll());
+    EXPECT_TRUE(parsed.ok());
+    input.plan = parsed.value();
+    for (auto [pDeck, number] : {std::pair{&input.outgoing, 1}, std::pair{&input.incoming, 2}}) {
+        pDeck->group = QStringLiteral("[Channel%1]").arg(number);
+        pDeck->durationMs = 480000.0;
+        pDeck->bpm = 124.0;
+    }
+    input.outgoingPositionMs = std::max(0.0,
+            crate::SmartMixDirector::startAtMs(input.plan, input.outgoing.durationMs) - 60000.0);
+    return input;
+}
+
+TEST_F(CrateSkinLoadTest, SmartMixLineFollowsTheMix) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    decks.mainWindow()->resize(QSize(1920, 1080));
+    waitFor([] { return false; }, 100);
+    QWidget* pOut = mixLineRow(decks.skin(), QStringLiteral("[Channel1]"));
+    QWidget* pIn = mixLineRow(decks.skin(), QStringLiteral("[Channel2]"));
+    ASSERT_NE(nullptr, pOut);
+    ASSERT_NE(nullptr, pIn);
+    crate::LiveMix* pMix = crate::CrateServers::instance()->liveMix();
+    ASSERT_NE(nullptr, pMix);
+    pMix->setSource({});
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QString(), rowText(pOut, QStringLiteral("MonoNext")));
+    const int emptyHeight = pOut->height();
+
+    const crate::LiveMixInput input = liveMixInput();
+    pMix->setSource([input] { return std::optional<crate::LiveMixInput>(input); });
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QStringLiteral("Smart Mix · next → B · beatmatch · bass swap"),
+            rowText(pOut, QStringLiteral("MonoNext")));
+    EXPECT_QSTRING_EQ(
+            QStringLiteral("1:00"), rowText(pOut, QStringLiteral("CrateNextCountdown")));
+    EXPECT_TRUE(rowText(pIn, QStringLiteral("MonoNext"))
+                    .startsWith(QStringLiteral("Smart Mix · incoming from A")));
+    EXPECT_EQ(emptyHeight, pOut->height());
+    // The skin's labels keep their own copy of the text, which they paint
+    // again when the deck's body shows and sizes them
+    ControlObject::getControl(QStringLiteral("[Channel1]"), QStringLiteral("track_loaded"))
+            ->forceSet(1);
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QStringLiteral("Smart Mix · next → B · beatmatch · bass swap"),
+            rowText(pOut, QStringLiteral("MonoNext")));
+    EXPECT_QSTRING_EQ(QStringLiteral("1:00"), rowText(pOut, QStringLiteral("CrateNextCountdown")));
+
+    pMix->setSource({});
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QString(), rowText(pOut, QStringLiteral("MonoNext")));
+    EXPECT_QSTRING_EQ(QString(), rowText(pIn, QStringLiteral("CrateNextCountdown")));
+    EXPECT_EQ(emptyHeight, pOut->height());
+}
+
+// GU1: at 1366 x 768 the deck leaves the line out
+TEST_F(CrateSkinLoadTest, SmartMixLineHidesOnAShortScreen) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    // An empty deck shows no body at all
+    ControlObject::getControl(QStringLiteral("[Channel1]"), QStringLiteral("track_loaded"))
+            ->forceSet(1);
+    for (const auto& [size, shown] : {std::pair{QSize(1920, 1080), true},
+                 std::pair{QSize(1366, 768), false}}) {
+        decks.mainWindow()->resize(size);
+        waitFor([] { return false; }, 100);
+        QWidget* pRow = mixLineRow(decks.skin(), QStringLiteral("[Channel1]"));
+        ASSERT_NE(nullptr, pRow);
+        EXPECT_EQ(shown, pRow->isVisibleTo(decks.skin())) << size.width();
+    }
+}
+
+// The dotted span of the transition, under every overview
+TEST_F(CrateSkinLoadTest, ALaneUnderEveryOverviewShowsTheMixSpan) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    const QList<crate::widgets::MixSpanLane*> lanes =
+            decks.skin()->findChildren<crate::widgets::MixSpanLane*>();
+    const QList<QWidget*> overviews =
+            decks.skin()->findChildren<QWidget*>(QStringLiteral("CrateOverview"));
+    ASSERT_FALSE(lanes.isEmpty());
+    EXPECT_EQ(overviews.size(), lanes.size());
+    ControlObject::getControl(QStringLiteral("[Channel1]"), QStringLiteral("duration"))
+            ->forceSet(480.0);
+    ControlObject::getControl(QStringLiteral("[Channel2]"), QStringLiteral("duration"))
+            ->forceSet(480.0);
+    crate::LiveMix* pMix = crate::CrateServers::instance()->liveMix();
+    ASSERT_NE(nullptr, pMix);
+    const crate::LiveMixInput input = liveMixInput();
+    pMix->setSource([input] { return std::optional<crate::LiveMixInput>(input); });
+    const auto shown = [&lanes] {
+        return static_cast<int>(std::count_if(lanes.cbegin(),
+                lanes.cend(),
+                [](const crate::widgets::MixSpanLane* pLane) {
+                    return pLane->span().has_value();
+                }));
+    };
+    waitFor([] { return false; }, 100);
+    // Deck A and deck B, in every layout that has their overview
+    EXPECT_GE(shown(), 2);
+    for (const crate::widgets::MixSpanLane* pLane : lanes) {
+        EXPECT_TRUE(pLane->parentWidget()->objectName().startsWith(
+                QLatin1String("CrateOverviewBox")));
+    }
+    pMix->setSource({});
+    EXPECT_EQ(0, shown());
 }
 
 TEST_F(CrateSkinLoadTest, IsDefaultSkin) {
@@ -1571,6 +1742,117 @@ TEST_F(CrateSkinLoadTest, DeckShowsBufferingAndTheDownloadedLane) {
     pPlayback->detach(group);
 }
 
+/// The phrase rule of the deck `group`, as bindPhraseRules placed it.
+QWidget* phraseRow(QWidget* pSkin, const QString& group) {
+    const QList<QLabel*> placed =
+            pSkin->findChildren<QLabel*>(QStringLiteral("CratePhraseRulerSlotPlaced"));
+    for (const QLabel* pSlot : placed) {
+        if (pSlot->text().trimmed() == group) {
+            return pSlot->parentWidget();
+        }
+    }
+    return nullptr;
+}
+
+// The rule under the overview counts bars from the deck's downbeat
+TEST_F(CrateSkinLoadTest, PhraseRuleFollowsTheDeck) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    decks.mainWindow()->resize(QSize(1920, 1080));
+    const QString group = QStringLiteral("[Channel1]");
+    // 120 BPM at 44.1 kHz: a beat every 22050 frames, ten minutes
+    TrackPointer pTrack = Track::newTemporary(
+            QDir(profile.path()).filePath(QStringLiteral("phrase.mp3")));
+    pTrack->setAudioProperties(mixxx::audio::ChannelCount::stereo(),
+            mixxx::audio::SampleRate(44100),
+            mixxx::audio::Bitrate(),
+            mixxx::Duration::fromSeconds(600));
+    pTrack->trySetBeats(mixxx::Beats::fromConstTempo(mixxx::audio::SampleRate(44100),
+            mixxx::audio::FramePos(0.0),
+            mixxx::Bpm(120.0)));
+    PlayerInfo::instance().setTrackInfo(group, pTrack);
+    waitFor([] { return false; }, 100);
+    const double samples = 600.0 * 44100 * 2;
+    const auto set = [&group](const char* item, double value) {
+        ControlObject::getControl(group, QString::fromLatin1(item))->forceSet(value);
+    };
+    set("track_samples", samples);
+    set("crate_downbeat_position", 0.0);
+    // Bar 49, beat 3
+    set("playposition", (194 * 22050.0 + 100) * 2 / samples);
+    waitFor([] { return false; }, 100);
+    QWidget* pRow = phraseRow(decks.skin(), group);
+    ASSERT_NE(nullptr, pRow);
+    EXPECT_QSTRING_EQ(QStringLiteral("Bar · 49.3"), rowText(pRow, QStringLiteral("MonoPhraseBar")));
+    EXPECT_QSTRING_EQ(QStringLiteral("Phrase 4 · bar 1 of 16"),
+            rowText(pRow, QStringLiteral("CratePhraseText")));
+    const int height = pRow->height();
+    set("track_loaded", 1);
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QStringLiteral("Bar · 49.3"), rowText(pRow, QStringLiteral("MonoPhraseBar")));
+    EXPECT_QSTRING_EQ(QStringLiteral("Phrase 4 · bar 1 of 16"),
+            rowText(pRow, QStringLiteral("CratePhraseText")));
+
+    set("crate_downbeat_position", -1.0);
+    waitFor([] { return false; }, 100);
+    EXPECT_QSTRING_EQ(QString(), rowText(pRow, QStringLiteral("MonoPhraseBar")));
+    EXPECT_QSTRING_EQ(QString(), rowText(pRow, QStringLiteral("CratePhraseText")));
+    EXPECT_EQ(height, pRow->height());
+}
+
+// GU1: at 1366 x 768 the deck leaves the rule out
+TEST_F(CrateSkinLoadTest, PhraseRuleHidesOnAShortScreen) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    ControlObject::getControl(QStringLiteral("[Channel1]"), QStringLiteral("track_loaded"))
+            ->forceSet(1);
+    for (const auto& [size, shown] : {std::pair{QSize(1920, 1080), true},
+                 std::pair{QSize(1366, 768), false}}) {
+        decks.mainWindow()->resize(size);
+        waitFor([] { return false; }, 100);
+        QWidget* pRow = phraseRow(decks.skin(), QStringLiteral("[Channel1]"));
+        ASSERT_NE(nullptr, pRow);
+        EXPECT_EQ(shown, pRow->isVisibleTo(decks.skin())) << size.width();
+    }
+}
+
+// The head says a deck's track is in Crate's cache
+TEST_F(CrateSkinLoadTest, DeckHeadSaysCached) {
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    OffscreenDecks decks(profile.path() + QLatin1Char('/'));
+    decks.writeProfile(kCrateDecks);
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    const QString group = QStringLiteral("[Channel1]");
+    ControlObject::getControl(group, QStringLiteral("track_loaded"))->forceSet(1);
+    ControlObject::getControl(group, QStringLiteral("file_bpm"))->forceSet(124);
+    waitFor([] { return false; }, 100);
+    QWidget* pMeta = deckHeadMeta(decks.skin(), QStringLiteral("A"));
+    ASSERT_NE(nullptr, pMeta);
+    QWidget* pState = pMeta->parentWidget()->findChild<QWidget*>(
+            QStringLiteral("CrateDeckTrackState"));
+    ASSERT_NE(nullptr, pState);
+    EXPECT_FALSE(pState->isVisibleTo(pMeta->parentWidget()));
+    ControlObject* pCached =
+            ControlObject::getControl(group, QStringLiteral("crate_track_cached"));
+    ASSERT_NE(nullptr, pCached);
+    pCached->set(1);
+    waitFor([] { return false; }, 100);
+    EXPECT_TRUE(pState->isVisibleTo(pMeta->parentWidget()));
+    QStringList texts;
+    appendShownTexts(pState->layout(), pState, &texts);
+    EXPECT_QSTRING_EQ(QStringLiteral("Cached"), texts.join(u'|'));
+}
+
 /// The "Artist · Genre" row under the title of deck `letter`, while it shows.
 QWidget* deckArtistRow(QWidget* pSkin, const QString& letter) {
     const QList<QWidget*> rows =
@@ -2284,31 +2566,17 @@ TEST_F(CrateSkinScreenshots, Capture) {
         }
         return image;
     };
-    // The rows that wait for their data (phrase rule, Smart Mix line,
-    // Crate's track state) are hidden: the "-preview" shots show them laid
-    // out, empty, to compare with the mockups
     const QList<QSize> sizes = {QSize(1920, 1080), QSize(1366, 768)};
-    for (const bool preview : {false, true}) {
-        for (const char* placeholder :
-                {"show_phrase_rule", "show_smartmix_line", "show_track_state"}) {
-            ControlObject::set(ConfigKey("[CrateDecks]", placeholder), preview ? 1 : 0);
-        }
-        for (const int deckCount : {2, 4}) {
-            ControlObject::set(ConfigKey("[Skin]", "show_4decks"), deckCount == 4 ? 1 : 0);
-            for (const QSize& size : sizes) {
-                decks.mainWindow()->resize(size);
-                capture(QStringLiteral("%1-%2deck-%3%4")
-                                .arg(skin.toLower(), QString::number(deckCount))
-                                .arg(size.width())
-                                .arg(preview ? QStringLiteral("-preview") : QString()));
-            }
+    for (const int deckCount : {2, 4}) {
+        ControlObject::set(ConfigKey("[Skin]", "show_4decks"), deckCount == 4 ? 1 : 0);
+        for (const QSize& size : sizes) {
+            decks.mainWindow()->resize(size);
+            capture(QStringLiteral("%1-%2deck-%3")
+                            .arg(skin.toLower(), QString::number(deckCount))
+                            .arg(size.width()));
         }
     }
     // The maximised library, with two and four decks
-    for (const char* placeholder :
-            {"show_phrase_rule", "show_smartmix_line", "show_track_state"}) {
-        ControlObject::set(ConfigKey("[CrateDecks]", placeholder), 0);
-    }
     ControlObject::set(ConfigKey("[Skin]", "show_maximized_library"), 1);
     for (const int deckCount : {2, 4}) {
         ControlObject::set(ConfigKey("[Skin]", "show_4decks"), deckCount == 4 ? 1 : 0);
@@ -2637,6 +2905,44 @@ TEST_F(CrateSkinScreenshots, SmartMix) {
     EXPECT_TRUE(assist.prepare());
     capture(QStringLiteral("smartmix-prepared-1920"), QSize(1920, 1080));
     capture(QStringLiteral("smartmix-prepared-1366"), QSize(1366, 768));
+
+    // The live mix on the decks, as the app publishes it: the line, the mix
+    // marks and span, "Cached", and the bars from each grid's first beat
+    crate::LiveMix* pMix = crate::CrateServers::instance()->liveMix();
+    ASSERT_NE(nullptr, pMix);
+    pMix->setSource([&assist] {
+        return crate::readLiveMix(&assist, nullptr, PlayerInfo::instance());
+    });
+    crate::DeckDisplayControls* pControls = crate::CrateServers::instance()->deckControls();
+    ASSERT_NE(nullptr, pControls);
+    const auto publishDecks = [&loads, pControls] {
+        for (const auto& [group, file, bpm, key] : loads) {
+            pControls->setDownbeat(group, 0.0);
+            pControls->setCached(group, true);
+        }
+    };
+    publishDecks();
+    ControlObject::set(ConfigKey("[Channel1]", "playposition"), (330298.0 - 7700.0) / outgoingMs);
+    capture(QStringLiteral("livemix-smartmix-1920"), QSize(1920, 1080));
+    // A taller screen, and the maximised library, give the plan view room for
+    // the low EQ and crossfader lanes
+    const int holdMs = qEnvironmentVariableIntValue("CRATE_SKIN_HOLD_MS");
+    if (holdMs == 0) {
+        // Larger than a compositor's 1920 x 1080 output allows
+        capture(QStringLiteral("livemix-smartmix-2304"), QSize(2304, 1400));
+    }
+    ControlObject::set(ConfigKey("[Skin]", "show_maximized_library"), 1);
+    capture(QStringLiteral("livemix-smartmix-maximised-1920"), QSize(1920, 1080));
+    ControlObject::set(ConfigKey("[Skin]", "show_maximized_library"), 0);
+    ControlObject::set(showSmartMix, 0);
+    publishDecks();
+    capture(QStringLiteral("livemix-1920"), QSize(1920, 1080));
+    // Under a compositor, an outside screenshot can take the GL waveforms
+    waitFor([] { return false; }, holdMs);
+    capture(QStringLiteral("livemix-1366"), QSize(1366, 768));
+    EXPECT_TRUE(pMix->snapshot().has_value());
+    pMix->setSource({});
+    ControlObject::set(showSmartMix, 1);
     assist.cancel();
     ControlObject::set(showSmartMix, 0);
     capture(QStringLiteral("smartmix-closed-1920"), QSize(1920, 1080));

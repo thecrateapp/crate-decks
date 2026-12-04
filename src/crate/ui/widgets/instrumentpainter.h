@@ -78,6 +78,7 @@ struct InstrumentStyle {
     QVector<qreal> dashTelemetry;
     QVector<qreal> dashAxis;
     QVector<qreal> dashSpoke;
+    QVector<qreal> dashBlend;
     // Opacities
     double opacityContext = 0;
     double opacityRest = 0;
@@ -203,6 +204,7 @@ enum class StrokePattern {
     Telemetry, // "1 5"; long beatmatch
     Axis,      // "1 7"; the dashed axes of a scale
     Spoke,     // "1.5 4"; relative keys at rest
+    Blend,     // "12 3 2 3"; the crossfader in the Smart Mix plan
 };
 
 /// The nodes of GenreWheel (design 14.1).

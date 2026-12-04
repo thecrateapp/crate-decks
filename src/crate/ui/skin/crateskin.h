@@ -8,6 +8,7 @@
 #include "preferences/usersettings.h"
 
 class Library;
+class QLabel;
 class QWidget;
 
 namespace crate {
@@ -26,6 +27,10 @@ inline constexpr char kSkinName[] = "CrateDecks";
 /// tracking is written by hand in C++ either. Empty if there is no such file.
 using SkinVariables = QHash<QString, QString>;
 SkinVariables readSkinVariables(const QString& varsXmlPath);
+
+/// Sets the text of a skin's label. A WLabel keeps its own copy, which it
+/// paints again when it is resized, so QLabel::setText() alone is lost.
+void setSkinText(QLabel* pLabel, const QString& text);
 
 /// The window sizes below which the GU1 mockups switch to their 1366 x 768
 /// layout (their max-width and max-height media queries).

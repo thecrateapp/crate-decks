@@ -2,6 +2,9 @@
 
 #include <QPainter>
 
+#ifdef __CRATE__
+#include "crate/grid/barlines.h"
+#endif
 #include "track/track.h"
 #include "util/painterscope.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
@@ -78,6 +81,13 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
     painter->setRenderHint(QPainter::Antialiasing);
 
+#if defined(__CRATE__) && !defined(MIXXX_USE_QOPENGL)
+    if (crate::grid::deckDownbeat(m_waveformRenderer->getGroup())) {
+        // Bars have to stand out from the beats
+        m_beatColor.setAlphaF(static_cast<float>(crate::grid::beatLineAlpha(alpha)));
+    }
+#endif
+
     QPen beatPen(m_beatColor);
     beatPen.setWidthF(std::max(1.0, scaleFactor()));
     painter->setPen(beatPen);
@@ -87,6 +97,10 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
     const float rendererHeight = m_waveformRenderer->getHeight();
 
     int beatCount = 0;
+#ifdef __CRATE__
+    const auto downbeat = crate::grid::deckDownbeat(m_waveformRenderer->getGroup());
+    m_barLines.clear();
+#endif
 
     for (; it != trackBeats->cend() && *it <= endPosition; ++it) {
         double beatPosition = it->toEngineSamplePos();
@@ -94,6 +108,15 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
                 m_waveformRenderer->transformSamplePositionInRendererWorld(beatPosition);
 
         xBeatPoint = qRound(xBeatPoint * devicePixelRatio) / devicePixelRatio;
+
+#ifdef __CRATE__
+        if (downbeat && crate::grid::isBarBeat(*trackBeats, *it, *downbeat)) {
+            m_barLines.append(orientation == Qt::Horizontal
+                            ? QLineF(xBeatPoint, 0.0f, xBeatPoint, rendererHeight)
+                            : QLineF(0.0f, xBeatPoint, rendererWidth, xBeatPoint));
+            continue;
+        }
+#endif
 
         // If we don't have enough space, double the size.
         if (beatCount >= m_beats.size()) {
@@ -109,4 +132,18 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
     // Make sure to use constData to prevent detaches!
     painter->drawLines(m_beats.constData(), beatCount);
+#ifdef __CRATE__
+    if (!m_barLines.isEmpty()) {
+#ifdef MIXXX_USE_QOPENGL
+        // The lines are opaque here: a bar is told apart by its width
+        beatPen.setWidthF(2 * beatPen.widthF());
+#else
+        QColor barColor = m_beatColor;
+        barColor.setAlphaF(static_cast<float>(crate::grid::barLineAlpha(alpha)));
+        beatPen.setColor(barColor);
+#endif
+        painter->setPen(beatPen);
+        painter->drawLines(m_barLines.constData(), static_cast<int>(m_barLines.size()));
+    }
+#endif
 }

@@ -194,6 +194,8 @@ void TransitionPlanViewModel::clear() {
     m_bassSwap.reset();
     m_tempo.reset();
     m_levels.reset();
+    m_lows.reset();
+    m_blend.reset();
     m_windowBars.reset();
     emit changed();
 }
@@ -411,6 +413,7 @@ void TransitionPlanViewModel::placeMoments() {
             }
         }
     }
+    m_entryOnIntroCue = introEdgeOnCue.has_value();
     if (introEdgeOnCue) {
         entry.label += kSeparator + tr("intro cue");
     }
@@ -490,6 +493,8 @@ void TransitionPlanViewModel::placeCurves() {
     m_bassSwap.reset();
     m_tempo.reset();
     m_levels.reset();
+    m_lows.reset();
+    m_blend.reset();
     const double windowMs = m_windowEndMs - m_windowStartMs;
     if (windowMs <= 0.0) {
         // Gapless: the tracks follow each other, nothing blends
@@ -512,6 +517,28 @@ void TransitionPlanViewModel::placeCurves() {
                         curves::Role::Incoming, progress, plan.incomingGainDb, djBlend)});
     }
     m_levels = levels;
+
+    // The crossfader, and what the director does to the low EQs
+    QVector<Point> blend;
+    Levels lows;
+    const double handoff = plan.handoffProgress;
+    const auto lowAt = [&plan, handoff](curves::Role role, double progress) {
+        return plan.hasBassHandoff()
+                ? 1.0 - curves::bassCutDb(role, progress, handoff) / curves::kBassCutDb
+                : 1.0;
+    };
+    for (int point = 0; point <= kCurvePoints; ++point) {
+        const double progress = static_cast<double>(point) / kCurvePoints;
+        blend.append(Point{atProgress(progress), curves::crossfade(progress, djBlend)});
+        lows.outgoing.append(
+                Point{atProgress(progress), lowAt(curves::Role::Outgoing, progress)});
+        lows.incoming.append(
+                Point{atProgress(progress), lowAt(curves::Role::Incoming, progress)});
+    }
+    m_blend = blend;
+    if (!plan.stemActions.bassOnStems) {
+        m_lows = lows;
+    }
 
     // The bass swap of curves::bassCutDb(): where the basses cross, between
     // the incoming deck's lows leaving the cut and the outgoing deck's

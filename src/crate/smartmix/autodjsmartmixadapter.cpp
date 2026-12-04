@@ -184,6 +184,69 @@ QStringList AutoDJSmartMixAdapter::autoDjDecks() const {
     return {left, right};
 }
 
+std::optional<AutoDJSmartMixAdapter::Edge> AutoDJSmartMixAdapter::upcomingEdge() const {
+    if (!autoDjInSmartMix()) {
+        return std::nullopt;
+    }
+    if (m_pDirector->isActive() && m_pDirector->plan()) {
+        if (!decksHold(*m_pDirector->plan(), m_fromGroup, m_toGroup)) {
+            return std::nullopt;
+        }
+        return Edge{m_fromGroup, m_toGroup, *m_pDirector->plan(), m_pDirector->state()};
+    }
+    const QStringList decks = autoDjDecks();
+    if (decks.size() != 2) {
+        return std::nullopt;
+    }
+    const bool firstPlays = deckControl(decks[0], QStringLiteral("play")).value_or(0.0) > 0.0;
+    const bool secondPlays = deckControl(decks[1], QStringLiteral("play")).value_or(0.0) > 0.0;
+    if (firstPlays == secondPlays) {
+        return std::nullopt;
+    }
+    const QString from = firstPlays ? decks[0] : decks[1];
+    const QString to = firstPlays ? decks[1] : decks[0];
+    const auto durationMs = [](const QString& group) {
+        return static_cast<qint64>(std::llround(
+                deckControl(group, QStringLiteral("duration")).value_or(0.0) *
+                1000.0));
+    };
+    const auto outgoing = crateTrackOn(from);
+    const auto incoming = crateTrackOn(to);
+    if (!outgoing || !incoming) {
+        return std::nullopt;
+    }
+    const QString key = QStringList{from,
+            to,
+            outgoing->serverId,
+            outgoing->entityUid,
+            incoming->entityUid,
+            QString::number(durationMs(from)),
+            QString::number(durationMs(to))}
+                                .join(u'|');
+    if (key != m_upcomingKey || !m_upcomingAge.isValid() ||
+            m_upcomingAge.hasExpired(kUpcomingEdgeMs)) {
+        m_upcomingKey = key;
+        m_upcomingAge.start();
+        m_upcoming.reset();
+        if (const auto cached = cachedPlanFor(from, to)) {
+            if (const auto playable = cached->playable(durationMs(from), durationMs(to))) {
+                m_upcoming = Edge{from, to, *playable, SmartMixDirector::State::Idle};
+            }
+        }
+    }
+    return m_upcoming;
+}
+
+bool AutoDJSmartMixAdapter::decksHold(const TransitionPlan& plan,
+        const QString& fromGroup,
+        const QString& toGroup) const {
+    const auto outgoing = crateTrackOn(fromGroup);
+    const auto incoming = crateTrackOn(toGroup);
+    return outgoing && incoming &&
+            outgoing->entityUid.compare(plan.outgoingTrackEntityUid, Qt::CaseInsensitive) == 0 &&
+            incoming->entityUid.compare(plan.incomingTrackEntityUid, Qt::CaseInsensitive) == 0;
+}
+
 TrackPointer AutoDJSmartMixAdapter::trackOn(const QString& group) const {
     return m_pPlayerInfo->getTrackInfo(group);
 }
@@ -197,6 +260,10 @@ std::optional<cache::TrackKey> AutoDJSmartMixAdapter::crateTrackOn(const QString
 }
 
 PlanContext AutoDJSmartMixAdapter::contextFor(const QString& serverId) const {
+    return buildContext(serverId, true);
+}
+
+PlanContext AutoDJSmartMixAdapter::buildContext(const QString& serverId, bool report) const {
     PlanContext context = PlanContext::forServer(
             m_options.capabilitiesOf ? m_options.capabilitiesOf(serverId) : std::nullopt);
     context.automatic = true;
@@ -206,11 +273,13 @@ PlanContext AutoDJSmartMixAdapter::contextFor(const QString& serverId) const {
     const bool defaultEq = m_options.defaultEqOn && m_options.defaultEqOn(decks);
     const bool serverBassHandoff = context.allowBassHandoff;
     context.allowBassHandoff = serverBassHandoff && defaultEq;
-    kLogger.info() << "Plan context:" << context.plannerVersion << "- beatmatch"
-                   << context.allowBeatmatch << "- bass handoff" << context.allowBassHandoff
-                   << "(server" << serverBassHandoff << ", default EQ on" << decks << defaultEq
-                   << ") - long beatmatch" << context.allowLongBeatmatch << "- menu"
-                   << context.localRefinement;
+    if (report) {
+        kLogger.info() << "Plan context:" << context.plannerVersion << "- beatmatch"
+                       << context.allowBeatmatch << "- bass handoff" << context.allowBassHandoff
+                       << "(server" << serverBassHandoff << ", default EQ on" << decks << defaultEq
+                       << ") - long beatmatch" << context.allowLongBeatmatch << "- menu"
+                       << context.localRefinement;
+    }
     if (m_options.pSetHistory) {
         context.setHistory = m_options.pSetHistory->entries();
     }
@@ -329,7 +398,7 @@ std::optional<TransitionPlan> AutoDJSmartMixAdapter::cachedPlanFor(
         return std::nullopt;
     }
     const PlanEdge edge{outgoing->entityUid, incoming->entityUid, QString(), QString()};
-    return pPlans->cachedPlan(edge, contextFor(outgoing->serverId));
+    return pPlans->cachedPlan(edge, buildContext(outgoing->serverId, false));
 }
 
 double AutoDJSmartMixAdapter::transitionLeadSeconds(AutoDJProcessor* pProcessor,
@@ -460,6 +529,7 @@ void AutoDJSmartMixAdapter::noteLimits(const QString& serverId, const Transition
 }
 
 void AutoDJSmartMixAdapter::scheduleRefresh() {
+    m_upcomingAge.invalidate();
     if (!m_settleTimer.isActive()) {
         m_settleTimer.start();
     }
@@ -467,6 +537,7 @@ void AutoDJSmartMixAdapter::scheduleRefresh() {
 
 void AutoDJSmartMixAdapter::trackPlansChanged(
         const QString& serverId, const QString& entityUid) {
+    m_upcomingAge.invalidate();
     kLogger.info() << "The plans of" << entityUid << "on" << serverId
                    << "changed: asking for the next ones again";
     // The edges ahead that had its plans are no longer cached
@@ -537,6 +608,8 @@ void AutoDJSmartMixAdapter::requestAhead(const QStringList& queue) {
         const QString serverId = it.key();
         PlanFetch* pFetch = pPlans->requestPlans(it.value(), contextFor(serverId));
         connect(pFetch, &PlanFetch::finished, this, [this, serverId](const PlanResults& results) {
+            // The decks look the new plans up at once
+            m_upcomingAge.invalidate();
             for (const Result<TransitionPlan>& plan : results.plans) {
                 if (plan.ok()) {
                     noteLimits(serverId, plan.value());

@@ -24,15 +24,16 @@ namespace crate::widgets {
 /// hollow) with their names, the transition window between dashed axes
 /// ("Transition · 32 bars"), the bass swap as a "3 4" connection with an
 /// arrow, the entry as a connection with an arrow into the incoming deck,
-/// three aspect lanes (the tempo solid, the levels "9 4", the beatmatch
-/// "1 5") and the legend of the stroke patterns; then "Now · bar N", the
-/// outgoing deck's playhead.
+/// five aspect lanes (the tempo solid, the levels "9 4", the low EQs "3 4",
+/// the crossfader "12 3 2 3", the beatmatch "1 5") and the legend of the
+/// stroke patterns; then "Now · bar N", the outgoing deck's playhead.
 ///
 /// The library pane is shorter than the mockup's: the lanes need
 /// planLaneMinGap between them and the legend comes after them, so a
-/// shorter view leaves out the legend, then the lanes (the compact
-/// timeline: rulers, moments, window, bass swap, entry and playhead), and
-/// below minimumSizeHint() it draws nothing.
+/// shorter view leaves out the low EQ and crossfader lanes first, then the
+/// legend, then the other lanes (the compact timeline: rulers, moments,
+/// window, bass swap, entry and playhead), and below minimumSizeHint() it
+/// draws nothing.
 ///
 /// Everything but the playhead is painted into a pixmap when the model or
 /// the size change (design 9); when the playhead moves, only its old and
@@ -59,6 +60,10 @@ class TransitionPlanView : public QWidget {
     bool showsLanes() const {
         return stage().lanes;
     }
+    /// The low EQ and crossfader lanes too, the first to go in a short view.
+    bool showsMixLanes() const {
+        return stage().mixLanes;
+    }
     bool showsLegend() const {
         return stage().legend;
     }
@@ -72,9 +77,18 @@ class TransitionPlanView : public QWidget {
     double incomingRulerY() const {
         return stage().incomingY;
     }
-    /// The aspect lanes' heights (tempo, levels, beatmatch).
-    const std::array<double, 3>& laneYs() const {
-        return stage().lanes3;
+    /// The aspect lanes, top to bottom.
+    enum Lane {
+        TempoLane,
+        GainLane,
+        LowEqLane,
+        CrossfaderLane,
+        BeatmatchLane,
+        kLanes,
+    };
+    /// Their heights; -1 for the low EQ and crossfader lanes left out.
+    const std::array<double, kLanes>& laneYs() const {
+        return stage().laneYs;
     }
     /// What a move of the playhead repaints: its line and pulse, and its
     /// label.
@@ -99,13 +113,14 @@ class TransitionPlanView : public QWidget {
     struct Layout {
         bool timeline = false;
         bool lanes = false;
+        bool mixLanes = false;
         bool legend = false;
         bool legendTitle = false;
         double plotLeft = 0;
         double plotRight = 0;
         double outgoingY = 0;
         double incomingY = 0;
-        std::array<double, 3> lanes3{};
+        std::array<double, kLanes> laneYs{};
         double legendTop = 0;
     };
     struct Playhead {
@@ -120,9 +135,10 @@ class TransitionPlanView : public QWidget {
     /// a resize event
     const Layout& stage() const;
     Layout layoutFor(QSize size) const;
-    double legendHeight(double width, bool title) const;
+    double legendHeight(double width, bool title, bool mixLanes) const;
     int compactHeight() const;
-    int lanesHeight() const;
+    /// The least height with three or all five lanes
+    int lanesHeight(bool mixLanes) const;
     Playhead playhead() const;
     void invalidate();
     void onNowChanged();

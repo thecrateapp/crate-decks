@@ -949,9 +949,6 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
   min-height: {{phraseHeight}};
   max-height: {{phraseHeight}};
 }
-#CratePhraseRuler {
-  border-image: url(skins:CrateDecks/generated/controls/phrase-ruler.svg) 0 0 0 0 stretch stretch;
-}
 #CratePhraseText {
   font-family: "{{fontMono}}";
   font-size: {{fontSizeLabel}};
@@ -968,12 +965,6 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
   max-width: {{iconSm}};
   min-height: {{iconSm}};
   max-height: {{iconSm}};
-}
-#CrateNextLane {
-  background-color: {{border}};
-  margin: {{nextHeight - strokeHairline.half}} 0;
-  min-height: {{strokeHairline}};
-  max-height: {{strokeHairline}};
 }
 #CrateNextCountdown {
   font-family: "{{fontMono}}";

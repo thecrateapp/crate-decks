@@ -17,6 +17,10 @@ class WaveformRenderBeat : public WaveformRendererAbstract {
   private:
     QColor m_beatColor;
     QVector<QLineF> m_beats;
+#ifdef __CRATE__
+    /// The beats that start a bar of a Crate track
+    QVector<QLineF> m_barLines;
+#endif
 
     DISALLOW_COPY_AND_ASSIGN(WaveformRenderBeat);
 };

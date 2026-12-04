@@ -62,13 +62,6 @@
       <attribute persist="false" config_key="[CrateDecks],deck3_has_genre">0</attribute>
       <attribute persist="false" config_key="[CrateDecks],deck4_has_artist">0</attribute>
       <attribute persist="false" config_key="[CrateDecks],deck4_has_genre">0</attribute>
-    <!-- Rows that the GU1 mockups lay out and that wait for their data: the
-         phrase rule (plans F5 and F6), the Smart Mix line (F6) and Crate's
-         track state, profile and cache (F4). They are skin switches, not
-         data: the PR that brings the data binds the rows to it instead -->
-      <attribute persist="false" config_key="[CrateDecks],show_phrase_rule">0</attribute>
-      <attribute persist="false" config_key="[CrateDecks],show_smartmix_line">0</attribute>
-      <attribute persist="false" config_key="[CrateDecks],show_track_state">0</attribute>
     <!-- The library's switch between the track list and the Compatibles
          view (plans F5 and V3), whose slot the search row keeps -->
       <attribute persist="false" config_key="[CrateDecks],show_library_views">0</attribute>

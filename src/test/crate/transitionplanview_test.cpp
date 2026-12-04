@@ -193,12 +193,14 @@ TEST_F(CrateTransitionPlanViewTest, RendersThePlan) {
 TEST_F(CrateTransitionPlanViewTest, BassHandoffUsesQueueDash) {
     ASSERT_TRUE(m_pModel->bassSwap());
     ASSERT_EQ(QVector<qreal>({3, 4}), m_style.dashQueue);
+    // Tall enough for a long stretch of the swap's line between two lanes
+    m_pView->resize(kMockupStage.width(), 560);
     const QImage image = render();
     const int x = static_cast<int>(std::floor(m_pView->xOf(m_pModel->bassSwap()->atMs)));
-    // Between the levels and the beatmatch lanes, where nothing else is
+    // Between the crossfader and the beatmatch lanes, where nothing else is
     const int top = static_cast<int>(
-            std::ceil(m_pView->laneYs()[1] + m_style.plan.gainSwing + 3));
-    const int bottom = static_cast<int>(std::floor(m_pView->laneYs()[2] - 3));
+            std::ceil(m_pView->laneYs()[3] + m_style.plan.gainSwing + 3));
+    const int bottom = static_cast<int>(std::floor(m_pView->laneYs()[4] - 3));
     ASSERT_GT(bottom - top, 20);
     QList<int> dashes;
     QList<int> gaps;
@@ -246,7 +248,7 @@ TEST_F(CrateTransitionPlanViewTest, PlayheadFollowsPosition) {
     EXPECT_GT(share(image, QPointF(second + 0.5, yA), m_style.accentHi), 0.8);
     EXPECT_LT(share(image, QPointF(first + 0.5, yA), m_style.accentHi), 0.5);
     // The line, at the playhead's opacity, between the rulers
-    const double between = (m_pView->laneYs()[2] + m_pView->incomingRulerY()) / 2;
+    const double between = (m_pView->laneYs()[4] + m_pView->incomingRulerY()) / 2;
     EXPECT_NEAR(m_style.plan.playheadOpacity,
             shareOf(image.pixel(static_cast<int>(std::floor(second)), static_cast<int>(between)),
                     m_style.textPrimary,
@@ -353,7 +355,8 @@ TEST_F(CrateTransitionPlanViewTest, RepaintsOnlyDirtyRegionDuringRun) {
 // minimum; and nothing without a plan.
 TEST_F(CrateTransitionPlanViewTest, FitsWhatItShowsToItsHeight) {
     const int width = kMockupStage.width();
-    EXPECT_GE(kMockupStage.height(), m_pView->sizeHint().height());
+    // With the low EQ and crossfader lanes the whole view is a little
+    // taller than the three-lane mockup's stage
     m_pView->resize(width, m_pView->sizeHint().height());
     EXPECT_TRUE(m_pView->showsLanes());
     EXPECT_TRUE(m_pView->showsLegend());
@@ -390,6 +393,26 @@ TEST_F(CrateTransitionPlanViewTest, FitsWhatItShowsToItsHeight) {
     m_pView->resize(kMockupStage);
     m_pModel->clear();
     EXPECT_FALSE(m_pView->showsTimeline());
+}
+
+// A shorter stage leaves the low EQ and crossfader lanes out first, and
+// keeps the others apart
+TEST_F(CrateTransitionPlanViewTest, ShortStageDropsLowAndCrossfaderFirst) {
+    EXPECT_TRUE(m_pView->showsLanes());
+    EXPECT_TRUE(m_pView->showsMixLanes());
+    int height = kMockupStage.height();
+    while (height > 0) {
+        m_pView->resize(kMockupStage.width(), height);
+        if (!m_pView->showsMixLanes()) {
+            break;
+        }
+        EXPECT_GE(m_pView->laneYs()[3] - m_pView->laneYs()[2], m_style.plan.laneMinGap);
+        --height;
+    }
+    ASSERT_GT(height, 0);
+    EXPECT_TRUE(m_pView->showsLanes());
+    EXPECT_GE(m_pView->laneYs()[1] - m_pView->laneYs()[0], m_style.plan.laneMinGap);
+    EXPECT_GE(m_pView->laneYs()[4] - m_pView->laneYs()[1], m_style.plan.laneMinGap);
 }
 
 } // namespace

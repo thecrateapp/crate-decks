@@ -949,9 +949,6 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
   min-height: 18px;
   max-height: 18px;
 }
-#CratePhraseRuler {
-  border-image: url(skins:CrateDecks/generated/controls/phrase-ruler.svg) 0 0 0 0 stretch stretch;
-}
 #CratePhraseText {
   font-family: "JetBrains Mono";
   font-size: 11px;
@@ -968,12 +965,6 @@ WBeatSpinBox[objectName^="CrateLoopSize"]::down-button {
   max-width: 16px;
   min-height: 16px;
   max-height: 16px;
-}
-#CrateNextLane {
-  background-color: rgba(241, 245, 249, 26);
-  margin: 10.5px 0;
-  min-height: 1px;
-  max-height: 1px;
 }
 #CrateNextCountdown {
   font-family: "JetBrains Mono";
