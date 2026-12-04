@@ -146,3 +146,36 @@ def test_the_appimage_takes_the_only_icon_file_of_its_name():
     )
     config = (ROOT / "packaging/CPackConfig.cmake").read_text()
     assert 'set(CPACK_PACKAGE_ICON "${CPACK_CRATE_APP_ID}.svg")' in config
+
+
+GENERATED = ROOT / "res/skins/CrateDecks/generated"
+
+
+@pytest.mark.parametrize(
+    "template, mark",
+    [("decks-logo", "decks-logo"), ("decks-logo-small", "decks-favicon")],
+)
+def test_the_skin_logos_are_the_same_marks(template, mark):
+    # the templates take their colours from the tokens;
+    # the paths are the marks'
+    source = (
+        ROOT / f"tools/crate-design/templates/{template}.svg.in"
+    ).read_text()
+    assert "{{logoStart}}" in source and "{{logoEnd}}" in source
+    drawn = outlines((ROOT / f"res/crate-design/logo/{mark}.svg").read_text())
+    assert outlines(source) == drawn
+    assert outlines((GENERATED / f"{template}.svg").read_text()) == drawn
+
+
+def test_the_application_wears_decks_mark_in_its_skin():
+    def rule(sheet, selector):
+        text = (GENERATED / sheet).read_text()
+        return text[text.index(selector + " {") :].split("}", 1)[0]
+
+    # the toolbar is 30 px tall: the heavier cut, as the icons at 32 px
+    assert "generated/decks-logo-small.svg)" in rule(
+        "style.qss", "#CrateToolbarLogo"
+    )
+    assert "generated/decks-logo.svg)" in rule(
+        "launch.qss", "#CrateSplashLogo"
+    )

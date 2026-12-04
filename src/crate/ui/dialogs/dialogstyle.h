@@ -87,8 +87,9 @@ bool applyApplicationStyle(QWidget* pMainWindow, const QString& resourcePath);
 /// Upstream's holiday logo.
 void styleLaunchImage(QWidget* pLaunchImage, const QString& resourcePath);
 
-/// The Crate logo (generated/crate-logo.svg) at `width` x `height` logical
-/// pixels, for `devicePixelRatio`.
+/// The Decks mark at `width` x `height` logical pixels, for
+/// `devicePixelRatio`: up to 32 px tall, its heavier cut
+/// (generated/decks-logo-small.svg), as the application icons.
 QPixmap logoPixmap(int width, int height, qreal devicePixelRatio);
 
 /// A MonoLabel (design 14.1) named `objectName`, which must start with

@@ -6,7 +6,9 @@ a cosine from one side to the other (src/crate/smartmix/curves.h): the upper
 half solid, the lower half an outline at the width of Crate's own line. The
 favicon cut has a heavier line and a wider cut, for 32 px and below.
 
-    logo.py          writes res/crate-design/logo/ and the scalable app icon
+    logo.py          writes res/crate-design/logo/, the scalable app icon and
+                     the two logo templates of the skin (run generate.py
+                     after it)
     logo.py --check  fails if a written file differs from what this draws
     logo.py --png    also renders the PNG app icons and, under
                      res/crate-design/logo/export/, the variants the Crate apps
@@ -27,6 +29,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LOGO_DIR = ROOT / "res/crate-design/logo"
+TEMPLATE_DIR = ROOT / "tools/crate-design/templates"
 ICON_DIR = ROOT / "res/images/icons"
 APP_ID = "app.cratemusic.decks"
 
@@ -372,8 +375,8 @@ def tokens():
     return {name: values[name]["value"] for name in ("logoStart", "logoEnd")}
 
 
-def gradient(name):
-    colors = tokens()
+def gradient(name, colors=None):
+    colors = colors or tokens()
     return (
         f'<linearGradient id="{name}" x1="227" y1="-47" x2="816" y2="1205"'
         ' gradientUnits="userSpaceOnUse">'
@@ -407,9 +410,21 @@ def placed(x, y, scale, body):
     )
 
 
-def mark_svg(cut):
-    body = f"<defs>{gradient('g1')}</defs>\n{shapes(cut, 'g1')}"
+def mark_svg(cut, colors=None):
+    body = f"<defs>{gradient('g1', colors)}</defs>\n{shapes(cut, 'g1')}"
     return svg_document((WIDTH, HEIGHT), body)
+
+
+def skin_template(cut):
+    """The mark as a template of the skin: generate.py fills in the colours."""
+    note = (
+        "<!-- The Decks mark, written by tools/crate-design/logo.py: do not\n"
+        "     edit. Template for tools/crate-design/generate.py. -->\n"
+    )
+    placeholders = {
+        name: "{{" + name + "}}" for name in ("logoStart", "logoEnd")
+    }
+    return note + mark_svg(cut, placeholders)
 
 
 # The tile of the desktop icon, in a 512 px square: the same one as the Crate
@@ -455,6 +470,9 @@ def outputs():
         ICON_DIR
         / "scalable/apps"
         / f"{APP_ID}.svg": tile_svg("decks-logo.svg", TILE_MARK),
+        TEMPLATE_DIR / "decks-logo.svg.in": skin_template("decks-logo.svg"),
+        TEMPLATE_DIR
+        / "decks-logo-small.svg.in": skin_template("decks-favicon.svg"),
     }
 
 

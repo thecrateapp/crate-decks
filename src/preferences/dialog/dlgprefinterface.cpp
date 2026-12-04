@@ -289,8 +289,8 @@ void DlgPrefInterface::slotUpdateSkins() {
     QIcon systemSkinIcon;
     if (ComboBoxSkinconf->count() > 0) {
         ComboBoxSkinconf->insertSeparator(index);
-        // Crate Decks: the built-in skins carry the Crate logo, not Mixxx's
-        systemSkinIcon = QIcon(QStringLiteral(":/images/crate-logo.svg"));
+        // Crate Decks: the built-in skins carry the Decks mark, not Mixxx's
+        systemSkinIcon = QIcon(QStringLiteral(":/images/decks-logo.svg"));
         index++;
     }
 

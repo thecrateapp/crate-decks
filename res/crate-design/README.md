@@ -99,6 +99,7 @@ Python 3 estándar, sin dependencias. Las salidas se commitean, y el job `design
 | `vars.xml` | `tools/crate-design/templates/vars.xml.in` | `<Template>` con los `<SetVariable>` de la skin: superficies, fuentes, color por deck, onda, VU, knobs, faders y los cortes de la distribución de 1366 × 768. Un `<Template>` se guarda sus variables, así que `skin.xml` instancia `vars.xml` y `vars.xml` instancia al final `main.xml`, la distribución de la skin |
 | `style.qss` | `tools/crate-design/templates/style.qss.in` | El estilo de la skin `CrateDecks`, que carga después del de LateNight y gana sobre él |
 | `crate-logo.svg` | `tools/crate-design/templates/crate-logo.svg.in` | El logo de Crate (`app/ui/public/assets/logo.svg`) con sus colores como tokens |
+| `decks-logo.svg`, `decks-logo-small.svg` | `tools/crate-design/templates/decks-logo*.svg.in`, que escribe `logo.py` | La marca de Decks y su corte de favicon, con los colores como tokens |
 | `icons/<icono>_<estado>.svg` | `tools/crate-design/svg/solar/` | Cada icono Solar, una vez por estado |
 | `controls/<control>_<estado>.svg` | `tools/crate-design/svg/controls/*.svg.in` | Controles base (checkbox, radio, punto de slider, nodo), una vez por estado |
 | `controls/knob-scale.svg`, `controls/knob-dot.svg` | Tokens de `knob` y `geometry` | Anillo y marcas del knob, y su punto, en el lienzo de 40 px de las maquetas: el knob los estira a su tamaño y las líneas siguen de 1 px (`vector-effect`) |
@@ -151,7 +152,7 @@ La marca es el hexágono regular de Crate cortado por la forma del relevo de gra
 | `logo/export/favicon-32.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-192.png`, `icon-maskable-512.png` | Web: los usa decks.cratemusic.app |
 | `logo/export/ios-appicon-1024.png` | iOS. No hay app de iOS: queda por paridad |
 
-Dentro de la aplicación (barra, arranque, diálogos y Preferencias) sigue el logo de Crate, `generated/crate-logo.svg`, el de las maquetas GU1.
+Dentro de la aplicación es la misma marca: `logo.py` escribe las plantillas `templates/decks-logo.svg.in` y `decks-logo-small.svg.in`, y `generate.py` les pone los colores. La usan la barra y las marcas de las skins y los mapeos de serie (corte de favicon), el arranque, el primer arranque, *About* y los diálogos (`crate::logoPixmap()`: corte de favicon hasta 32 px de alto). El logo de Crate (`generated/crate-logo.svg`) queda solo en la entrada «Crate» de Preferencias, que es la del servidor. Sustituye al logo de Crate de las maquetas GU1 (decisión de Diego, 2026-12-04).
 
 ## Iconos Solar
 

@@ -261,9 +261,9 @@ TEST(CrateBrandTextTest, ControllerMappingInfoIsBranded) {
 }
 
 // Plan "Own brand", BR.PR5: Preferences marks the built-in skins and
-// mappings with the Crate logo, and no code loads a Mixxx logo.
+// mappings with the Decks mark, and no code loads a Mixxx logo.
 TEST(CrateBrandTextTest, NoMixxxLogoInTheInterface) {
-    const QPixmap logo = QIcon(QStringLiteral(":/images/crate-logo.svg")).pixmap(32, 32);
+    const QPixmap logo = QIcon(QStringLiteral(":/images/decks-logo.svg")).pixmap(32, 32);
     EXPECT_FALSE(logo.isNull());
 
     const QDir src(ConfigObject<ConfigValue>::computeResourcePath() + QStringLiteral("../src"));

@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRadioButton>
@@ -24,6 +25,7 @@
 #include <QSet>
 #include <QSpinBox>
 #include <QString>
+#include <QSvgRenderer>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWindow>
@@ -239,14 +241,14 @@ TEST_F(CrateDialogsTest, MessageBoxesUseSolarIcons) {
     EXPECT_FALSE(plain.property("crateIcon").isValid());
 }
 
-TEST_F(CrateDialogsTest, SplashShowsTheCrateBrand) {
+TEST_F(CrateDialogsTest, SplashShowsTheDecksBrand) {
     Warnings warnings;
     // Upstream's own splash, with the upstream logo
     LaunchImage splash(nullptr, QString());
     EXPECT_TRUE(splash.styleSheet().contains(QLatin1String("mixxx-icon-logo")));
     crate::styleLaunchImage(&splash, resourcePath());
     EXPECT_FALSE(splash.styleSheet().contains(QLatin1String("mixxx")));
-    EXPECT_TRUE(splash.styleSheet().contains(QLatin1String("crate-logo.svg")));
+    EXPECT_TRUE(splash.styleSheet().contains(QLatin1String("decks-logo.svg")));
     auto* pName = splash.findChild<QLabel*>(QStringLiteral("CrateSplashName"));
     ASSERT_NE(nullptr, pName);
     EXPECT_QSTRING_EQ(QStringLiteral("Decks"), pName->text());
@@ -265,10 +267,32 @@ TEST_F(CrateDialogsTest, SplashShowsTheCrateBrand) {
         mixxx::skin::SkinLoader loader(config());
         std::unique_ptr<LaunchImage> pSplash(loader.loadLaunchImage(nullptr));
         ASSERT_TRUE(pSplash) << skin.toStdString();
-        EXPECT_TRUE(pSplash->styleSheet().contains(QLatin1String("crate-logo.svg")))
+        EXPECT_TRUE(pSplash->styleSheet().contains(QLatin1String("decks-logo.svg")))
                 << skin.toStdString();
         EXPECT_NE(nullptr, pSplash->findChild<QLabel*>(QStringLiteral("CrateSplashName")));
     }
+}
+
+// The mark the dialogs, the first start and About draw: at 32 px tall or
+// less, its heavier cut (tools/crate-design/logo.py)
+TEST_F(CrateDialogsTest, TheLogoIsTheDecksMarkWithAHeavierCutWhenSmall) {
+    const auto drawn = [this](const QString& name, QSize size) {
+        QSvgRenderer renderer(resourcePath() +
+                QStringLiteral("skins/CrateDecks/generated/") + name);
+        EXPECT_TRUE(renderer.isValid()) << qPrintable(name);
+        QPixmap pixmap(size);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        renderer.render(&painter);
+        painter.end();
+        return pixmap.toImage();
+    };
+    EXPECT_TRUE(crate::logoPixmap(40, 43, 1.0).toImage() ==
+            drawn(QStringLiteral("decks-logo.svg"), QSize(40, 43)));
+    EXPECT_TRUE(crate::logoPixmap(26, 28, 1.0).toImage() ==
+            drawn(QStringLiteral("decks-logo-small.svg"), QSize(26, 28)));
+    EXPECT_FALSE(drawn(QStringLiteral("decks-logo.svg"), QSize(40, 43)) ==
+            drawn(QStringLiteral("decks-logo-small.svg"), QSize(40, 43)));
 }
 
 TEST_F(CrateDialogsTest, CacheRingShowsTheLevel) {

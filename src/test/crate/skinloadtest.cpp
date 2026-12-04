@@ -868,6 +868,13 @@ TEST_F(CrateSkinLoadTest, PreferencesHaveTheMockupsDialog) {
     QTreeWidgetItem* pLast = pTree->topLevelItem(pTree->topLevelItemCount() - 1);
     EXPECT_QSTRING_EQ(QStringLiteral("Crate"), pLast->text(0));
     EXPECT_TRUE(pLast->data(0, crate::kPreferencesLogoRole).toBool());
+    // The server's page keeps the server's logo; the rest of the app wears
+    // the Decks mark
+    const auto* pNavigation =
+            qobject_cast<const crate::delegates::SidebarDelegate*>(pTree->itemDelegate());
+    ASSERT_NE(nullptr, pNavigation);
+    EXPECT_TRUE(pNavigation->logoPath().endsWith(QStringLiteral("/crate-logo.svg")))
+            << qPrintable(pNavigation->logoPath());
 
     // The foot in the mockup's order; upstream's own buttons stay, hidden
     auto* pButtons = pPreferences->findChild<QDialogButtonBox*>(QStringLiteral("buttonBox"));
