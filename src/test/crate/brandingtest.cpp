@@ -373,9 +373,10 @@ TEST_F(CrateBrandingTest, RecordingsFolderIsNamedAfterTheApplication) {
     EXPECT_FALSE(folder.contains(QLatin1String("Mixxx"))) << qPrintable(folder);
 }
 
-// TEST_GAP: whether the icon looks right is a human decision (gate G1).
+// TEST_GAP: whether the icon looks right is a human decision. The files are
+// drawn by tools/crate-design/logo.py, which has its own tests.
 TEST_F(CrateBrandingTest, AppIconExistsInEveryInstalledSize) {
-    for (const int size : {32, 64, 128, 256, 512}) {
+    for (const int size : {16, 32, 64, 128, 256, 512, 1024}) {
         const QString path = appIconPath(size);
         SCOPED_TRACE(qPrintable(path));
         const QImage icon(path);

@@ -138,6 +138,21 @@ Filtros: `.hex`, `.alpha` (0–1), `.argb`, `.rgba`, `.number`, `.unit`, `.list`
 - `QFont` toma tamaños de píxel enteros: 10,5 y 11,5 px necesitan tamaño en puntos o `setPixelSize` redondeado.
 - En los diálogos (V2.PR5), QSS tampoco da la altura de línea de un párrafo (`setParagraph()`), los ejes `opsz` y `wght` de los títulos en display (`setDisplayAxes()`), las esquinas redondeadas de los menús (ventana translúcida) ni el relleno del texto de un `QSpinBox`, que Qt coloca sobre su borde: lo hace `src/crate/ui/dialogs/dialogstyle.cpp`.
 
+## Logo de Decks
+
+La marca es el hexágono regular de Crate cortado por la forma del relevo de graves (medio coseno, `src/crate/smartmix/curves.h`): la mitad de arriba maciza y la de abajo en contorno, con el grosor de línea de Crate. La dibuja `tools/crate-design/logo.py` (Python estándar; `--png` necesita `rsvg-convert`) y sus tests son `tools/crate-design/test_logo.py`. Las salidas se commitean y no se editan a mano. El juego es el mismo que el de las apps de Crate:
+
+| Salida | Contenido |
+| --- | --- |
+| `logo/decks-logo.svg` | La marca, 1052 × 1120, con los colores `logoStart` y `logoEnd` |
+| `logo/decks-favicon.svg` | El corte para 32 px o menos: línea y corte más gruesos |
+| `res/images/icons/scalable/apps/app.cratemusic.decks.svg` y `<tamaño>x<tamaño>/apps/*.png` (16, 32, 64, 128, 256, 512 y 1024) | El icono de escritorio, sobre la misma pieza que el de las apps de Crate; 16 y 32 con el corte de favicon. De aquí salen el `.icns` (al compilar) y el `.ico` y las imágenes de WiX (`packaging/wix/make_images.py`) |
+| `logo/export/tray-color.png`, `tray-template.png` | Bandeja, en color y en blanco. Decks no tiene icono de bandeja: quedan por paridad |
+| `logo/export/favicon-32.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-192.png`, `icon-maskable-512.png` | Web: los usa decks.cratemusic.app |
+| `logo/export/ios-appicon-1024.png` | iOS. No hay app de iOS: queda por paridad |
+
+Dentro de la aplicación (barra, arranque, diálogos y Preferencias) sigue el logo de Crate, `generated/crate-logo.svg`, el de las maquetas GU1.
+
 ## Iconos Solar
 
 - **Origen:** `@solar-icons/react` 2.3.3, el paquete que usa el admin. `tools/crate-design/extract_solar.py` lee sus módulos como texto (sin ejecutarlos) y escribe un SVG por icono en `tools/crate-design/svg/solar/`.

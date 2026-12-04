@@ -2550,6 +2550,7 @@ if(APPLE)
     set(CRATE_MACOS_ICON_COPIES)
     foreach(
       ICON
+      "16x16;icon_16x16"
       "32x32;icon_16x16@2x"
       "32x32;icon_32x32"
       "64x64;icon_32x32@2x"
@@ -2558,6 +2559,7 @@ if(APPLE)
       "256x256;icon_256x256"
       "512x512;icon_256x256@2x"
       "512x512;icon_512x512"
+      "1024x1024;icon_512x512@2x"
     )
       list(GET ICON 0 ICON_SIZE)
       list(GET ICON 1 ICON_NAME)
@@ -2578,16 +2580,15 @@ if(APPLE)
       COMMAND
         ${CMAKE_COMMAND} -E make_directory "${CRATE_MACOS_ICONSET}"
         ${CRATE_MACOS_ICON_COPIES}
-      COMMAND
-        sips -z 16 16 "${CRATE_MACOS_ICON_DIR}/32x32/${CRATE_MACOS_ICON_PNG}"
-        --out "${CRATE_MACOS_ICONSET}/icon_16x16.png"
       COMMAND iconutil -c icns -o "${CRATE_MACOS_ICNS}" "${CRATE_MACOS_ICONSET}"
       DEPENDS
+        "${CRATE_MACOS_ICON_DIR}/16x16/${CRATE_MACOS_ICON_PNG}"
         "${CRATE_MACOS_ICON_DIR}/32x32/${CRATE_MACOS_ICON_PNG}"
         "${CRATE_MACOS_ICON_DIR}/64x64/${CRATE_MACOS_ICON_PNG}"
         "${CRATE_MACOS_ICON_DIR}/128x128/${CRATE_MACOS_ICON_PNG}"
         "${CRATE_MACOS_ICON_DIR}/256x256/${CRATE_MACOS_ICON_PNG}"
         "${CRATE_MACOS_ICON_DIR}/512x512/${CRATE_MACOS_ICON_PNG}"
+        "${CRATE_MACOS_ICON_DIR}/1024x1024/${CRATE_MACOS_ICON_PNG}"
       COMMENT "Make the bundle icon from the Decks icons"
       VERBATIM
     )
