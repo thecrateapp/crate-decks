@@ -119,6 +119,7 @@ Desde F1.PR2 el ejecutable se llama `crate-decks` y, en Linux, su carpeta de aju
 - **Origen:** Mixxx `main` en `bc49961` (2.7-alpha), la base elegida en G0.
 - **Fork duro (Diego, 2026-11-19):** Decks ya no sigue a Mixxx. No se hacen merges de tags ni de ramas de upstream, y nada de Decks espera a una versión de Mixxx.
 - **Arreglos de Mixxx por cherry-pick:** el remoto `upstream` se conserva, solo para leer. Cuando un arreglo de upstream (motor, audio, controladoras, seguridad o un fallo que nos afecta) resuelve algo nuestro, se trae con `git cherry-pick -x` en su propia rama y PR ([docs/mixxx-merges.md](docs/mixxx-merges.md)). Lo decide Diego; los conflictos en ficheros parcheados los revisa él.
+- **Funcionalidad de Mixxx, caso a caso (Diego, 2026-12-04):** cada función que interese se analiza y se valora. Si sus commits de upstream aplican razonablemente, se trae con `git cherry-pick -x`; si arrastran cadenas de cambios o chocan con nuestros parches, se reimplementa en Decks. Lo decide Diego, va en su propia rama y PR y los conflictos en ficheros parcheados los revisa él ([docs/mixxx-merges.md](docs/mixxx-merges.md)).
 - **Disciplina de aislamiento:** sigue vigente la de §5.2. Cuanto menos se toque de Mixxx, más fácil es aplicar esos cherry-picks.
 - **Licencia:** GPL-2.0-or-later.
   - Se conservan `LICENSE`, los avisos de copyright y los créditos de Mixxx en *About*.
