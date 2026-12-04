@@ -2679,7 +2679,12 @@ class ControlPositions : public crate::SmartMixEnvironment {
 /// mappable: the app's assistant has the controls.
 class FakeServerAssist {
   public:
-    FakeServerAssist(const QString& outgoingFile, const QString& incomingFile)
+    FakeServerAssist(const QString& outgoingFile,
+            const QString& incomingFile,
+            const QString& outgoingUid =
+                    QStringLiteral("637bd7c0-380e-5bc7-b841-dc2234cdfaf7"),
+            const QString& incomingUid =
+                    QStringLiteral("34137088-fcab-5f93-8866-31f1bf6d0871"))
             : m_client(QUrl(QStringLiteral("https://dev.crate.local")),
                       &m_network,
                       [] {
@@ -2690,15 +2695,14 @@ class FakeServerAssist {
               m_plans(&m_client) {
         m_client.setTokenSource(&m_tokens);
         crate::SmartMixAssist::Options options;
-        options.trackOfFile = [outgoingFile, incomingFile](const QString& location)
+        options.trackOfFile = [outgoingFile, incomingFile, outgoingUid, incomingUid](
+                                      const QString& location)
                 -> std::optional<crate::cache::TrackKey> {
             if (location == outgoingFile) {
-                return crate::cache::TrackKey{QStringLiteral("srv"),
-                        QStringLiteral("637bd7c0-380e-5bc7-b841-dc2234cdfaf7")};
+                return crate::cache::TrackKey{QStringLiteral("srv"), outgoingUid};
             }
             if (location == incomingFile) {
-                return crate::cache::TrackKey{QStringLiteral("srv"),
-                        QStringLiteral("34137088-fcab-5f93-8866-31f1bf6d0871")};
+                return crate::cache::TrackKey{QStringLiteral("srv"), incomingUid};
             }
             return std::nullopt;
         };
@@ -2736,12 +2740,18 @@ class FakeServerAssist {
     bool answerWithThePlan(const QDir& testDir) {
         QFile fixture(testDir.filePath(
                 QStringLiteral("crate/data/transition-plans/synthetic-assist-long-blend.json")));
-        if (!fixture.open(QIODevice::ReadOnly) ||
-                !waitFor([this] { return !m_network.openReplies().isEmpty(); }, 5000)) {
+        if (!fixture.open(QIODevice::ReadOnly)) {
+            return false;
+        }
+        return answerWith(QJsonDocument::fromJson(fixture.readAll()).object());
+    }
+
+    /// Answers the plan request with `plan`; true once it is ready.
+    bool answerWith(const QJsonObject& plan) {
+        if (!waitFor([this] { return !m_network.openReplies().isEmpty(); }, 5000)) {
             return false;
         }
         waitFor([] { return false; }, 400);
-        const QJsonObject plan = QJsonDocument::fromJson(fixture.readAll()).object();
         const QList<crate::test::FakeReply*> replies = m_network.openReplies();
         for (crate::test::FakeReply* pReply : replies) {
             pReply->respond(200,
@@ -3400,6 +3410,282 @@ TEST_F(CrateSkinScreenshots, CrateViews) {
     captureView(QStringLiteral("cache"));
     // The app's cache again before the harness's goes
     pFeature->cacheStatus()->setSources(nullptr, nullptr);
+}
+
+/// Dev-only harness for the pictures of decks.cratemusic.app: two real tracks
+/// with the plan a Crate server answered for them, its compatible tracks and a
+/// library, from CRATE_SKIN_SITE=<site.json> (written by the site's capture
+/// script; never commit audio or pictures). The plan comes from a fake server,
+/// so nothing reaches a real one. Needs CRATE_SKIN_SCREENSHOTS=<output dir>.
+TEST_F(CrateSkinScreenshots, Site) {
+    const QString outDir = qEnvironmentVariable("CRATE_SKIN_SCREENSHOTS");
+    const QString sitePath = qEnvironmentVariable("CRATE_SKIN_SITE");
+    if (outDir.isEmpty() || sitePath.isEmpty()) {
+        GTEST_SKIP() << "Set CRATE_SKIN_SCREENSHOTS=<dir> and CRATE_SKIN_SITE=<site.json>";
+    }
+    QDir().mkpath(outDir);
+    QFile siteFile(sitePath);
+    ASSERT_TRUE(siteFile.open(QIODevice::ReadOnly)) << sitePath.toStdString();
+    const QJsonObject site = QJsonDocument::fromJson(siteFile.readAll()).object();
+    const QDir siteDir = QFileInfo(sitePath).dir();
+    const QJsonArray deckList = site.value(QLatin1String("decks")).toArray();
+    ASSERT_EQ(2, deckList.size());
+    const QJsonObject plan = site.value(QLatin1String("plan")).toObject();
+    const QJsonObject outgoing = deckList[0].toObject();
+    const QJsonObject incoming = deckList[1].toObject();
+    const auto fileOf = [&siteDir](const QJsonObject& deck) {
+        return siteDir.absoluteFilePath(deck.value(QLatin1String("file")).toString());
+    };
+    const auto uidOf = [](const QJsonObject& deck) {
+        return deck.value(QLatin1String("uid")).toString();
+    };
+
+    const bool openGl = QGuiApplication::platformName() != QLatin1String("offscreen");
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    const QString settingsPath = profile.path() + QLatin1Char('/');
+    OffscreenDecks decks(settingsPath);
+    SoundSourceProxy::registerProviders();
+    decks.writeProfile(kCrateDecks,
+            {
+                    {ConfigKey("[Library]", "SupportedFileExtensions"),
+                            SoundSourceProxy::getSupportedFileSuffixes().join(u',')},
+                    {ConfigKey("[Waveform]", "WaveformType"), QStringLiteral("7")},
+                    {ConfigKey("[Waveform]", "use_hardware_acceleration"),
+                            openGl ? QStringLiteral("3") : QStringLiteral("0")},
+                    {ConfigKey("[Waveform]", "WaveformOverviewType"), QStringLiteral("0")},
+                    {ConfigKey("[Controls]", "PositionDisplay"), QStringLiteral("1")},
+                    {ConfigKey("[Key]", "KeyNotation"), QStringLiteral("Lancelot")},
+                    {ConfigKey("[Config]", "hide_menubar"), QStringLiteral("1")},
+            });
+    ASSERT_TRUE(insertCrateLibrary(settingsPath,
+            siteDir.absoluteFilePath(site.value(QLatin1String("libraryRows")).toString())));
+    decks.start(application());
+    ASSERT_NE(nullptr, decks.skin());
+    decks.mainWindow()->menuBar()->hide();
+    const auto showServer = [&decks] {
+        if (auto* pStatus = decks.skin()->findChild<crate::ServerStatus*>()) {
+            pStatus->showStatus(QStringLiteral("dev.crate.local"),
+                    crate::ServerStatus::State::Connected);
+        }
+    };
+    showServer();
+
+    const QStringList groups = {QStringLiteral("[Channel1]"), QStringLiteral("[Channel2]")};
+    auto pPlayerManager = decks.coreServices()->getPlayerManager();
+    for (int i = 0; i < 2; ++i) {
+        pPlayerManager->slotLoadLocationToPlayer(fileOf(deckList[i].toObject()), groups[i], false);
+    }
+    for (int i = 0; i < 2; ++i) {
+        const QString group = groups[i];
+        ASSERT_TRUE(waitFor(
+                [&group] {
+                    return ControlObject::get(ConfigKey(group, "track_loaded")) > 0 &&
+                            ControlObject::get(ConfigKey(group, "duration")) > 0;
+                },
+                30000))
+                << group.toStdString();
+        const TrackPointer pTrack = pPlayerManager->getPlayer(group)->getLoadedTrack();
+        ASSERT_TRUE(pTrack);
+        ASSERT_TRUE(waitFor(
+                [&pTrack] {
+                    const ConstWaveformPointer pWaveform = pTrack->getWaveformSummary();
+                    return pWaveform && pWaveform->getCompletion() >= pWaveform->getDataSize();
+                },
+                120000));
+    }
+    // The server's tempo, grid and key, as the plan was made with them; the
+    // analysis on load may replace them, so again before each picture
+    const auto describeDecks = [&] {
+        for (int i = 0; i < 2; ++i) {
+            const QJsonObject deck = deckList[i].toObject();
+            const TrackPointer pTrack = pPlayerManager->getPlayer(groups[i])->getLoadedTrack();
+            if (!pTrack) {
+                continue;
+            }
+            pTrack->setTitle(deck.value(QLatin1String("title")).toString());
+            pTrack->setArtist(deck.value(QLatin1String("artist")).toString());
+            const auto sampleRate = pTrack->getSampleRate();
+            pTrack->trySetBeats(mixxx::Beats::fromConstTempo(sampleRate,
+                    mixxx::audio::FramePos(deck.value(QLatin1String("downbeatMs")).toDouble() *
+                            sampleRate.toDouble() / 1000.0),
+                    mixxx::Bpm(deck.value(QLatin1String("bpm")).toDouble())));
+            pTrack->setKeyText(deck.value(QLatin1String("camelot")).toString());
+        }
+    };
+    describeDecks();
+    for (int i = 0; i < 2; ++i) {
+        const TrackPointer pTrack = pPlayerManager->getPlayer(groups[i])->getLoadedTrack();
+        const QJsonArray hotcues =
+                deckList[i].toObject().value(QLatin1String("hotcues")).toArray();
+        for (const QJsonValue& value : hotcues) {
+            const QJsonArray cue = value.toArray();
+            pTrack->createAndAddCue(mixxx::CueType::HotCue,
+                    cue[0].toInt(),
+                    mixxx::audio::FramePos(
+                            cue[1].toDouble() * pTrack->getSampleRate().toDouble() / 1000.0),
+                    mixxx::audio::kInvalidFramePos);
+        }
+    }
+
+    const double outgoingMs = ControlObject::get(ConfigKey(groups[0], "duration")) * 1000.0;
+    const double incomingMs = ControlObject::get(ConfigKey(groups[1], "duration")) * 1000.0;
+    const double startMs = plan.value(QLatin1String("outgoingCueMs")).toDouble();
+    const double entryMs = plan.value(QLatin1String("incomingCueMs")).toDouble();
+    // Both decks `offsetMs` from the start of the transition
+    const auto place = [&](double offsetMs) {
+        const double positions[] = {(startMs + offsetMs) / outgoingMs,
+                std::max(0.0, entryMs + offsetMs) / incomingMs};
+        for (int i = 0; i < 2; ++i) {
+            ControlObject::set(ConfigKey(groups[i], "playposition"), positions[i]);
+            auto pVisual = VisualPlayPosition::getVisualPlayPosition(groups[i]);
+            for (int buffer = 0; buffer < 3; ++buffer) {
+                pVisual->set(positions[i],
+                        0.0,
+                        0.0,
+                        positions[i],
+                        0.0,
+                        SlipModeState::Disabled,
+                        false,
+                        false,
+                        false,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0);
+            }
+        }
+    };
+    ControlObject::set(ConfigKey(groups[0], "sync_enabled"), 1);
+    ControlObject::set(ConfigKey(groups[1], "sync_enabled"), 1);
+    ControlObject::set(ConfigKey(groups[0], "play"), 1);
+    ControlObject::set(ConfigKey(groups[0], "volume"), 1);
+    ControlObject::set(ConfigKey(groups[1], "volume"), 0.2);
+    place(-9000.0);
+
+    FakeServerAssist server(
+            fileOf(outgoing), fileOf(incoming), uidOf(outgoing), uidOf(incoming));
+    crate::SmartMixAssist& assist = *server.assist();
+    auto* pPanel = decks.skin()->findChild<crate::AssistPanel*>();
+    ASSERT_NE(nullptr, pPanel);
+    pPanel->setAssist(&assist);
+    ASSERT_TRUE(server.answerWith(plan));
+    ASSERT_TRUE(assist.prepare());
+
+    crate::LiveMix* pMix = crate::CrateServers::instance()->liveMix();
+    crate::DeckDisplayControls* pControls = crate::CrateServers::instance()->deckControls();
+    ASSERT_NE(nullptr, pMix);
+    ASSERT_NE(nullptr, pControls);
+    pMix->setSource([&assist] {
+        return crate::readLiveMix(&assist, nullptr, PlayerInfo::instance());
+    });
+
+    double offset = -9000.0;
+    const auto capture = [&](const QString& name, const QSize& size) {
+        showServer();
+        describeDecks();
+        decks.mainWindow()->resize(size);
+        waitFor([] { return false; }, 1500);
+        describeDecks();
+        for (int i = 0; i < 2; ++i) {
+            pControls->setDownbeat(groups[i],
+                    deckList[i].toObject().value(QLatin1String("downbeatMs")).toDouble());
+            pControls->setCached(groups[i], true);
+            ControlObject::set(ConfigKey(groups[i], QStringLiteral("visual_key")),
+                    ControlObject::get(ConfigKey(groups[i], QStringLiteral("key"))));
+        }
+        place(offset);
+        waitFor([] { return false; }, 800);
+        QImage image = decks.skin()->grab().toImage();
+        if (openGl) {
+            paintOpenGlWindows(decks.skin(), &image);
+        }
+        const QString file = QDir(outDir).filePath(name + QStringLiteral(".png"));
+        EXPECT_TRUE(image.save(file)) << file.toStdString();
+    };
+    const ConfigKey showSmartMix = crate::library::CrateServerFeature::showSmartMixKey();
+    const ConfigKey maximised("[Skin]", "show_maximized_library");
+    ControlObject::set(showSmartMix, 1);
+    capture(QStringLiteral("site-smartmix"), QSize(1920, 1080));
+    ControlObject::set(maximised, 1);
+    capture(QStringLiteral("site-plan"), QSize(1920, 1080));
+    ControlObject::set(maximised, 0);
+    ControlObject::set(showSmartMix, 0);
+    assist.cancel();
+    pMix->setSource({});
+
+    // The library, and the compatible tracks of deck A
+    auto* pSidebar = decks.skin()->findChild<WLibrarySidebar*>();
+    ASSERT_NE(nullptr, pSidebar);
+    auto* pSidebarModel = qobject_cast<SidebarModel*>(pSidebar->model());
+    ASSERT_NE(nullptr, pSidebarModel);
+    const auto open = [&](const QString& label) {
+        QList<QModelIndex> pending;
+        for (int row = 0; row < pSidebarModel->rowCount(); ++row) {
+            const QModelIndex index = pSidebarModel->index(row, 0);
+            if (index.data().toString().startsWith(QLatin1String("Crate"))) {
+                pending.append(index);
+            }
+        }
+        while (!pending.isEmpty()) {
+            const QModelIndex parent = pending.takeFirst();
+            for (int row = 0; row < pSidebarModel->rowCount(parent); ++row) {
+                const QModelIndex index = pSidebarModel->index(row, 0, parent);
+                if (index.data().toString().startsWith(label)) {
+                    pSidebar->selectIndex(index, false);
+                    pSidebarModel->clicked(index);
+                    waitFor([] { return false; }, 500);
+                    return true;
+                }
+                pending.append(index);
+            }
+        }
+        return false;
+    };
+    ControlObject::set(ConfigKey(groups[1], "play"), 1);
+    offset = -12000.0;
+    ASSERT_TRUE(open(QStringLiteral("Library")));
+    capture(QStringLiteral("site-library"), QSize(1920, 1080));
+
+    auto* pFeature = decks.coreServices()
+                             ->getLibrary()
+                             ->findChild<crate::library::CrateServerFeature*>();
+    ASSERT_NE(nullptr, pFeature);
+    ASSERT_TRUE(open(QStringLiteral("Compatibles")));
+    auto* pCompatiblesView = decks.skin()->findChild<crate::recs::CompatiblesView*>();
+    ASSERT_NE(nullptr, pCompatiblesView);
+    QFile answer(
+            siteDir.absoluteFilePath(site.value(QLatin1String("compatible")).toString()));
+    ASSERT_TRUE(answer.open(QIODevice::ReadOnly));
+    const auto compatibles = crate::recs::parseCompatibleTracks(answer.readAll());
+    ASSERT_TRUE(compatibles.ok()) << compatibles.error().message.toStdString();
+    {
+        const QString name = QStringLiteral("crate-site-compatibles");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+            db.setDatabaseName(settingsPath + QString::fromUtf8(crate::kDatabaseFileName));
+            ASSERT_TRUE(db.open());
+            // The library's first row is deck A's track
+            const auto stored = crate::recs::storeCompatibles(db,
+                    QStringLiteral("harness-server"),
+                    QStringLiteral("uid-0"),
+                    compatibles.value(),
+                    QStringLiteral("2026-12-04T10:00:00Z"),
+                    outgoing.value(QLatin1String("bpm")).toDouble());
+            ASSERT_TRUE(stored.ok()) << stored.error().message.toStdString();
+            pFeature->compatibles()->model()->setResults(
+                    QStringLiteral("harness-server"), QStringLiteral("uid-0"), stored.value());
+        }
+        QSqlDatabase::removeDatabase(name);
+    }
+    pFeature->compatibles()->setMasterDeck(groups[0]);
+    pCompatiblesView->hint()->hide();
+    if (auto* pTable = pCompatiblesView->findChild<WTrackTableView*>()) {
+        pTable->selectRow(0);
+    }
+    ControlObject::set(maximised, 1);
+    capture(QStringLiteral("site-compatibles"), QSize(1920, 1080));
+    ControlObject::set(maximised, 0);
 }
 
 /// The Compatibles view (plan V3.PR2) at 1920 x 1080 and 1366 x 768, under
