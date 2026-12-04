@@ -47,8 +47,10 @@ if(CPACK_GENERATOR STREQUAL "AppImage")
   # CMakeLists.txt), like the installed one.
   set(CPACK_APPIMAGE_DESKTOP_FILE "${CPACK_CRATE_APP_ID}.desktop")
   # CPACK_PACKAGE_ICON must be the bare file name of an installed icon matching
-  # the Icon= key in the desktop file (the app id).
-  set(CPACK_PACKAGE_ICON "${CPACK_CRATE_APP_ID}.png")
+  # the Icon= key in the desktop file (the app id). CPack takes the first
+  # installed file of that name: the SVG, the only one, not any of the PNG
+  # sizes.
+  set(CPACK_PACKAGE_ICON "${CPACK_CRATE_APP_ID}.svg")
 endif()
 
 if(CPACK_GENERATOR STREQUAL "WIX")

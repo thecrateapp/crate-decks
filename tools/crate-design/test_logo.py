@@ -133,3 +133,16 @@ def test_the_ico_takes_its_smallest_image_from_the_16_px_icon():
         ROOT / "res/images/icons/16x16/apps/app.cratemusic.decks.png"
     ).convert("RGBA")
     assert ico.convert("RGBA").tobytes() == own.tobytes()
+
+
+def test_the_appimage_takes_the_only_icon_file_of_its_name():
+    # CPack takes the first installed file named CPACK_PACKAGE_ICON: among the
+    # PNGs of every size that would be any of them, the 16 px one included
+    assert (
+        len(
+            list((ROOT / "res/images/icons").rglob("app.cratemusic.decks.svg"))
+        )
+        == 1
+    )
+    config = (ROOT / "packaging/CPackConfig.cmake").read_text()
+    assert 'set(CPACK_PACKAGE_ICON "${CPACK_CRATE_APP_ID}.svg")' in config
