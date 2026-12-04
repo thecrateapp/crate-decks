@@ -285,9 +285,8 @@ It runs its own 10 Hz `QTimer` (`tick()`, and `refresh()` every tenth). The view
 
 ## Results (2026-12-04)
 
-- `make checks BASE=origin/main`: passed. `ctest` in `build/`: 2324 of 2324. With assertions (`build-asserts/`):
-  2311 of 2317; the 6 failures were `CrateDeckStateTest`, whose fixture lacked a control `PlayerInfo` reads; fixed,
-  and `ctest -R Crate` then passed 774 of 774. `tools/crate-brand/inventory.py --check`: passed.
+- `make checks BASE=origin/main`: passed. `ctest` in `build/`: 2328 of 2328. With assertions (`build-asserts/`):
+  2321 of 2321. `tools/crate-brand/inventory.py --check`: passed.
 - Evidence: `CrateSkinScreenshots.SmartMix` with two synthetic tracks and the fake-server assistant, offscreen at
   1920 x 1080, 1366 x 768 and 2304 x 1400, and on a headless weston for the GL waveforms. Seen: the Smart Mix line,
   the phrase rule, "Cached", the span under the overviews, MIX START and ENTRY on the waveforms, the stronger bar
@@ -296,6 +295,10 @@ It runs its own 10 Hz `QTimer` (`tick()`, and `refresh()` every tenth). The view
   rule's texts going blank, the mix marks never showing, and bar lines indistinguishable at the default opacity.
 - At 1920 x 1080 the Smart Mix view is too short for the low EQ and crossfader lanes; they show on a taller screen
   or with the library maximised.
+- The review of the whole branch found no critical problem and three important ones, fixed with tests seen red:
+  a log line each time the decks looked up Auto DJ's upcoming edge, the incoming deck naming a bar the phrase rule
+  did not, and no test of the live mix through an Auto DJ transition. Also fixed: a grid halved on a paused deck
+  left the phrase rule's numbering stale.
 - `TEST_GAP`: painting in the beat renderers (needs a GL context and a waveform widget).
 - Not seen: BASS SWAP and EXIT on the waveforms (outside the captured window), and a transition actually running
   on the engine; for Diego's desktop.
