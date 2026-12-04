@@ -1,10 +1,11 @@
 # Decks 1.0.0-beta.2
 
 The second beta of Decks, the desktop DJ software that uses your [Crate](https://cratemusic.app) server as its library and its brain.
-It shows on the decks what Smart Mix is doing while it mixes.
+It shows on the decks what Smart Mix is doing while it mixes, and it wears its own icon.
 
 ## New since 1.0.0-beta
 
+- **A mark of its own:** Crate's hexagon cut by the shape of the bass handoff. It replaces the Crate logo as the application icon on Linux, macOS and Windows and in the installers, and inside the app in the toolbar, the start screen, the dialogs and *About*. The *Crate* page of Preferences keeps Crate's logo: it is your server.
 - **A Smart Mix line on each deck** says what comes next, which kind of transition it is, and counts down to it.
 - **Mix marks on the scrolling waveforms:** where the mix starts, where the next track enters, where the basses swap and where it ends.
 - **The transition's span** as a dotted line under each overview.
