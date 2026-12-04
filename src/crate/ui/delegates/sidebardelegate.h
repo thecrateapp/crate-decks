@@ -68,6 +68,9 @@ class SidebarDelegate : public QStyledItemDelegate {
     /// colours, at `size` before their label: the Crate page in the
     /// navigation of Preferences (GU1 mockups preferences-crate).
     void setLogo(int role, const QString& svgPath, QSize size);
+    const QString& logoPath() const {
+        return m_logoPath;
+    }
 
     void paint(QPainter* pPainter,
             const QStyleOptionViewItem& option,

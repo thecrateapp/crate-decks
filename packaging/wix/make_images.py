@@ -48,9 +48,18 @@ def icon(size):
     return Image.open(ICON).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
 
 
+def ico_image(size):
+    # The smallest sizes come from the icons drawn for them, with the heavier
+    # cut of the mark (tools/crate-design/logo.py)
+    if size > 32:
+        return icon(size)
+    source = ROOT / "res/images/icons" / ("16x16" if size == 16 else "32x32") / "apps" / f"{APP_ID}.png"
+    return Image.open(source).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+
+
 def make_ico():
-    # Pillow writes every size from the largest image
-    icon(256).save(ICO, format="ICO", sizes=[(size, size) for size in ICO_SIZES])
+    images = [ico_image(size) for size in ICO_SIZES]
+    images[-1].save(ICO, format="ICO", sizes=[image.size for image in images], append_images=images[:-1])
 
 
 def make_banner():

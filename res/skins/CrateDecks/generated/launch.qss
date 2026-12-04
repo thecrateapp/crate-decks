@@ -13,7 +13,7 @@ LaunchImage {
   background-color: #0a0a0f;
 }
 #CrateSplashLogo {
-  image: url(skins:CrateDecks/generated/crate-logo.svg);
+  image: url(skins:CrateDecks/generated/decks-logo.svg);
   padding: 0;
   margin: 0;
   border: 0;

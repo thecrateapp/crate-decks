@@ -33,6 +33,8 @@ const mixxx::Logger kLogger("crate::dialogs");
 
 const QString kVarsXml = QStringLiteral("skins/CrateDecks/generated/vars.xml");
 const QString kGenerated = QStringLiteral("skins/CrateDecks/generated/");
+/// Up to this height, in logical pixels, the mark takes its heavier cut
+constexpr int kSmallLogoHeight = 32;
 
 QString readFile(const QString& path) {
     QFile file(path);
@@ -261,7 +263,9 @@ void styleLaunchImage(QWidget* pLaunchImage, const QString& resourcePath) {
 }
 
 QPixmap logoPixmap(int width, int height, qreal devicePixelRatio) {
-    QSvgRenderer renderer(designPath() + QStringLiteral("crate-logo.svg"));
+    QSvgRenderer renderer(designPath() +
+            (height <= kSmallLogoHeight ? QStringLiteral("decks-logo-small.svg")
+                                        : QStringLiteral("decks-logo.svg")));
     const QSize size(static_cast<int>(std::ceil(width * devicePixelRatio)),
             static_cast<int>(std::ceil(height * devicePixelRatio)));
     QPixmap pixmap(size);

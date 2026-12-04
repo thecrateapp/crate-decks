@@ -601,8 +601,8 @@ void DlgPrefController::enumerateMappings(const QString& selectedMappingPath) {
     m_ui.comboBoxMapping->insertSeparator(m_ui.comboBoxMapping->count());
 
     // Enumerate system mappings
-    // Crate Decks: the built-in mappings carry the Crate logo, not Mixxx's
-    QIcon systemMappingIcon(QStringLiteral(":/images/crate-logo.svg"));
+    // Crate Decks: the built-in mappings carry the Decks mark, not Mixxx's
+    QIcon systemMappingIcon(QStringLiteral(":/images/decks-logo.svg"));
     MappingInfo systemMappingsMatch = enumerateMappingsFromEnumerator(
             m_pControllerManager->getMainThreadSystemMappingEnumerator(),
             systemMappingIcon);

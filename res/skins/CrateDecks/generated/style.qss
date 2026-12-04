@@ -102,7 +102,7 @@ QToolTip {
   qproperty-layoutSpacing: 10;
 }
 #CrateToolbarLogo {
-  image: url(skins:CrateDecks/generated/crate-logo.svg);
+  image: url(skins:CrateDecks/generated/decks-logo-small.svg);
   margin: 1px 0;
   min-width: 28px;
   max-width: 28px;
