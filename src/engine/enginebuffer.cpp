@@ -197,9 +197,10 @@ EngineBuffer::EngineBuffer(const QString& group,
             ConfigKey(m_group, QStringLiteral("crate_play_held")), false);
 #endif
 
-    // Quantization Controller for enabling and disabling the
-    // quantization (alignment) of loop in/out positions and (hot)cues with
-    // beats.
+    // Controller for enabling and disabling the quantization (alignment) of
+    // loop in/out positions and (hot)cues with beats.
+    // Must be added before BpmControl because BpmControl::updateBeatDistance()
+    // requires correct `beat_prev` and `beat_next` values.
     QuantizeControl* pQuantize_control = new QuantizeControl(group, pConfig);
     addControl(pQuantize_control);
     m_quantize = PollingControlProxy(ConfigKey(group, "quantize"));
