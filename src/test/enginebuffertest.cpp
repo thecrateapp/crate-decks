@@ -28,7 +28,7 @@
 
 namespace {
 const QString kAppGroup = QStringLiteral("[App]");
-}
+} // namespace
 
 class EngineBufferTest : public MockedEngineBackendTest {};
 

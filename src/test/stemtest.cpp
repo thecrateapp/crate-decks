@@ -176,7 +176,7 @@ TEST_P(StemFixture, ReadMainMix) {
 TEST_P(StemFixture, ReadEachStem) {
     int stemIdx = 0;
     const auto& [codec, info] = GetParam();
-    for (auto& stem : kStemFiles) {
+    for (const auto& stem : kStemFiles) {
         SoundSourceFFmpeg sourceStandaloneStem(
                 QUrl::fromLocalFile(getTestDir().filePath("stems/%1/" + stem).arg(info.dir)));
 
