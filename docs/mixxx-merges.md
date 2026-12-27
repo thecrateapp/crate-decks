@@ -28,10 +28,10 @@ El push a `upstream` queda desactivado: un `git push upstream` falla en vez de p
    git fetch upstream
    ```
 
-3. **Rama propia** desde `main`, con `-x` para que cada commit diga de dónde viene:
+3. **Rama propia** desde `origin/main`, con `-x` para que cada commit diga de dónde viene. El nombre de la rama no lleva "mixxx": la etiqueta de versión de *About* incluye el nombre de la rama y `CrateBrandVisibleTest.NoMixxxAnywhere` falla si lo ve.
 
    ```shell
-   git switch -c fix/mixxx-<tema> main
+   git switch -c fix/decks-upstream-<tema> origin/main
    git cherry-pick -x <commit>...
    ```
 
